@@ -4,13 +4,17 @@
 set -eu
 
 export PATH=/usr/pkg/bin:/usr/pkg/sbin:/usr/bin:/usr/sbin:/bin:/sbin
-if [ "$#" != 1 ] || [ "$1" != --disposable-guest ] ||
+if [ "$#" != 2 ] || [ "$1" != --disposable-guest ] ||
     [ "$(id -u)" != 0 ] || [ "$(uname -srm)" != "NetBSD 11.1 amd64" ]; then
     echo "This script requires a disposable NetBSD 11.1/amd64 CI guest." >&2
     exit 2
 fi
 
 # Minimal images may omit headers that are present on a full installation.
+case "$2" in
+    build|runtime) ;;
+    *) echo 'Expected build or runtime guest.' >&2; exit 2 ;;
+esac
 sets=https://cdn.NetBSD.org/pub/NetBSD/NetBSD-11.1/amd64/binary/sets
 scratch=$(mktemp -d /var/tmp/codex-sets.XXXXXXXX)
 trap 'rm -rf "$scratch"' EXIT
@@ -32,9 +36,11 @@ install_set() {
     return 1
 }
 
-[ -e /usr/include/stdio.h ] && [ -x /usr/bin/cc ] || install_set comp
-[ -e /usr/X11R7/lib/libX11.so.7 ] || install_set xbase
-[ -e /usr/X11R7/include/X11/Xlib.h ] || install_set xcomp
+if [ "$2" = build ]; then
+    [ -e /usr/include/stdio.h ] && [ -x /usr/bin/cc ] || install_set comp
+    [ -e /usr/X11R7/lib/libX11.so.7 ] || install_set xbase
+    [ -e /usr/X11R7/include/X11/Xlib.h ] || install_set xcomp
+fi
 
 # NetBSD 11.1 shares the 11.0 package ABI. Use the quarterly directory
 # directly because pkg_add can fail to resolve the 11.1 redirect.
@@ -48,8 +54,14 @@ if ! command -v pkgin >/dev/null; then
 fi
 printf '%s\n' "$PKG_PATH" > /usr/pkg/etc/pkgin/repositories.conf
 pkgin -y update
-pkgin -y install rust clang cmake gmake pkgconf rust-bindgen protobuf \
-    git-base python313 perl bash ripgrep || {
+if [ "$2" = build ]; then
+    set -- rust clang cmake gmake pkgconf rust-bindgen protobuf perl
+else
+    # Install only the runtime and test dependencies in this guest.
+    set --
+    command -v tmux >/dev/null || set -- tmux
+fi
+pkgin -y install git-base python313 bash ripgrep "$@" || {
     tail -n 80 /var/db/pkgin/pkg_install-err.log >&2 || true
     exit 1
 }

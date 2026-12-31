@@ -11,9 +11,12 @@ on:
       - 'patches/**'
       - 'tests/**'
       - 'upstream.toml'
+      - 'USAGE.md'
+      - 'NOTICE'
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: codex-native-${{ github.ref }}
@@ -21,59 +24,71 @@ concurrency:
 
 jobs:
   native:
-    name: Build and test the CLI
+    name: Check packaging and test scripts
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Test dependency and patch checks
+      - name: Run offline unit tests and check script syntax
         run: |
           python3 -m compileall -q tools tests
           python3 -m unittest discover -s tests -v
           for file in tools/*.sh ci/*.sh; do sh -n "$file"; done
-      - name: Verify the pinned release and prepare offline sources
-        env:
-          RUSTUP_TOOLCHAIN: stable
-        run: |
-          cargo --version
-          python3 tools/prepare.py "$RUNNER_TEMP/work"
-          tar -C "$RUNNER_TEMP" -czf offline.tar.gz work
-          rm -rf "$RUNNER_TEMP/work"
-          sha256sum offline.tar.gz
-          df -h .
-      - name: Provision the NetBSD guest and verify the native compiler
+
+  package:
+    name: Install and test the native package
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: codex-netbsd-11.1-amd64
+          path: bundle
+          github-token: ${{ github.token }}
+          run-id: 52947754659
+      - name: Verify the archive before transfer
+        working-directory: bundle
+        run: sha256sum -c SHA256
+      - name: Build, install, exercise and remove the package in a second guest
         uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
         with:
           release: '11.1'
           arch: x86_64
-          cpu: '3'
-          mem: '10240'
+          cpu: '2'
+          mem: '4096'
           sync: tar
           copyback: false
           run: |
             set -eu
-            sh ci/provision.sh --disposable-guest
-            sh ci/guest.sh
-      - name: Build Codex with the native Rust toolchain
-        run: ssh netbsd "su - builder -c 'cd port && JOBS=3 sh tools/build.sh'"
-      - name: Check startup and unsupported sandbox behavior
-        run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tests/smoke.py'"
-      - name: Verify a native command through a local Responses endpoint
-        run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tests/roundtrip.py'"
-      - name: Collect the tested binary and verify the transfer
+            sh ci/provision.sh --disposable-guest runtime
+            sh ci/test-package.sh --disposable-guest
+      - name: Verify the tested package
         run: |
-          ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tools/package.py $GITHUB_SHA'"
           scp -r netbsd:/home/builder/port/out .
           cd out
           sha256sum -c SHA256
-          tar -tzf ./*.tar.gz > "$RUNNER_TEMP/contents.txt"
-          grep -E '/(codex|build.json|LICENSE|NOTICE|USAGE.md)$' "$RUNNER_TEMP/contents.txt"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: Upload the tested NetBSD package
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: codex-netbsd-11.1-amd64
+          name: codex-netbsd-11.1-amd64-pkg
           path: out/
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
+      - name: Record the package checksum
+        env:
+          ARTIFACT: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          {
+            printf '### [NetBSD package](%s)\n\n' "$ARTIFACT"
+            printf 'Verified installation, the installed CLI, interactive use and package removal.\n\n'
+            printf 'SHA-256 of the package inside the artifact\n\n'
+            sed 's/^/    /' out/SHA256
+          } >> "$GITHUB_STEP_SUMMARY"

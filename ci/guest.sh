@@ -5,7 +5,7 @@ set -eu
 [ "$(id -u)" = 0 ] && [ "$(uname -srm)" = "NetBSD 11.1 amd64" ] || exit 1
 dir=/home/builder/port
 mkdir "$dir"
-cp -R tools tests patches upstream.toml USAGE.md "$dir/"
+cp -R tools tests patches upstream.toml USAGE.md NOTICE "$dir/"
 cp offline.tar.gz "$dir/"
 chown -R builder "$dir"
 su - builder -c 'set -eu

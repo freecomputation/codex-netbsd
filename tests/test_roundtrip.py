@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The loopback fixture must check the actual tool output before it can pass."""
 
-import json
 import unittest
 
-from roundtrip import ANSWER, CALL, COMMAND, Exchange
+from roundtrip import ANSWER, CALL, COMMAND, EDIT, Exchange
 
 
 class ExchangeTests(unittest.TestCase):
@@ -17,8 +16,24 @@ class ExchangeTests(unittest.TestCase):
                 {"type": "function_call_output", "call_id": CALL,
                  "output": "NetBSD 11.1 amd64\nnonce"},
             ]})
-            self.assertIn(ANSWER.encode(), response)
-            self.assertEqual(fixture.calls, 2)
+            self.assertIn(b"apply_patch", response)
+            self.assertIn(b"+verified nonce", response)
+            final = fixture.respond({"input": [
+                {"type": "custom_tool_call_output", "call_id": EDIT,
+                 "output": "Success. Updated the following files:\nM challenge.txt"},
+            ]})
+            self.assertIn(ANSWER.encode(), final)
+            self.assertEqual(fixture.calls, 3)
+
+    def test_incomplete_edit_is_rejected(self):
+        fixture = Exchange("nonce")
+        fixture.respond({"tools": [{"name": "exec_command"}]})
+        fixture.respond({"input": [
+            {"type": "function_call_output", "call_id": CALL, "output": "NetBSD 11.1 amd64 nonce"},
+        ]})
+        with self.assertRaisesRegex(ValueError, "file edit"):
+            fixture.respond({"input": []})
+        self.assertEqual(fixture.calls, 2)
 
     def test_reject_wrong_system_or_stale_file(self):
         for output in ("Linux x86_64 nonce", "NetBSD 11.1 amd64 old"):
