@@ -88,7 +88,7 @@ jobs:
         run: |
           {
             printf '### [NetBSD package](%s)\n\n' "$ARTIFACT"
-            printf 'Verified installation, the installed CLI, interactive use and package removal.\n\n'
+            printf 'Verified installation, interactive patch approval and package removal.\n\n'
             printf 'SHA-256 of the package inside the artifact\n\n'
             sed 's/^/    /' out/SHA256
           } >> "$GITHUB_STEP_SUMMARY"

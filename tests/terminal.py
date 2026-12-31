@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Start the real terminal UI in a private tmux server and verify a model reply."""
+"""Verify one approval, one file edit and a rendered reply in a private tmux server."""
 
 import json
 import os
@@ -58,9 +58,15 @@ def exercise(base):
         launch += f'; echo "$?" > {shlex.quote(str(status))}; exec /bin/sh'
         try:
             tmux("new-session", "-d", "-s", "probe", "-x", "132", "-y", "45", launch)
-            end = time.monotonic() + 90
+            kept_model = False
+            end = time.monotonic() + 60
             while True:
                 pane = tmux("capture-pane", "-p", "-t", "probe", "-S", "-100")
+                # A fresh home can trigger an upgrade prompt for the fixture model.
+                if (not kept_model and not fixture.received and "1. Try new model" in pane
+                        and "2. Use existing model" in pane):
+                    tmux("send-keys", "-t", "probe", "2")
+                    kept_model = True
                 if fixture.received and not fixture.approved and all(label in pane for label in (
                     "Would you like to make the following edits?", "challenge.txt", "Yes, proceed"
                 )):

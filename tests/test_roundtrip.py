@@ -4,6 +4,7 @@
 import unittest
 
 from roundtrip import ANSWER, CALL, COMMAND, EDIT, Exchange
+from terminal import TerminalExchange
 
 
 class ExchangeTests(unittest.TestCase):
@@ -48,3 +49,23 @@ class ExchangeTests(unittest.TestCase):
                     {"type": "function_call_output", "call_id": CALL, "output": output},
                 ]})
             self.assertEqual(fixture.calls, 1)
+
+
+class TerminalTests(unittest.TestCase):
+    def test_ui_must_approve_an_edit_before_the_reply(self):
+        fixture = TerminalExchange()
+        call = fixture.respond({"input": [fixture.prompt]})
+        self.assertIn(fixture.nonce.encode(), call)
+        output = {"input": [
+            {"type": "custom_tool_call_output", "call_id": EDIT, "output": "M challenge.txt"},
+        ]}
+        with self.assertRaisesRegex(ValueError, "approved edit"):
+            fixture.respond(output)
+        fixture.approved = True
+        self.assertIn(fixture.answer.encode(), fixture.respond(output))
+
+    def test_unrelated_prompt_is_not_an_edit_request(self):
+        fixture = TerminalExchange()
+        with self.assertRaisesRegex(ValueError, "terminal prompt"):
+            fixture.respond({"input": ["something else"]})
+        self.assertFalse(fixture.received)
