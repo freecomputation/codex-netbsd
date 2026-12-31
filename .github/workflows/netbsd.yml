@@ -1,4 +1,4 @@
-name: Verify the original 0.180.0 build
+name: Verify packaged CLI sessions
 
 on:
   push:
@@ -14,36 +14,25 @@ concurrency:
 
 jobs:
   verify:
-    name: Compare shell tool selection on the original executable
+    name: Check both terminal tool modes repeatedly
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Retrieve the original NetBSD standalone archive
+      - name: Retrieve the tested standalone build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           github-token: ${{ github.token }}
-          run-id: 52974552657
+          run-id: 53012044133
           name: codex-netbsd-11.1-amd64
           path: bundle
-      - name: Check the archive and retrieve the pinned model catalog
+      - name: Verify the pinned archive and test the loopback provider
         run: |
-          echo 'ff0457268a722a5bc73cd7a1c7489d9883ea3a9ada4c5d355de408492761c765  bundle/codex-0.180.0-netbsd-11.1-amd64.tar.gz' | sha256sum -c -
-          curl --fail --retry 3 -sS -o models.json https://raw.githubusercontent.com/openai/codex/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/models-manager/models.json
+          echo 'daf35e3dff58289e903a0006e61c70f502b8f0e2657411147473a38976d915c8  bundle/codex-0.180.0-netbsd-11.1-amd64.tar.gz' | sha256sum -c -
           python3 -m unittest discover -s tests -v
-      - name: Prepare just the two changed Rust files for the offline upgrade test
-        run: |
-          root=work/upstream/codex-rs/core/src/tools
-          mkdir -p "$root/code_mode"
-          for path in mod.rs code_mode/mod.rs; do
-            curl --fail --retry 3 -sS -o "$root/$path" "https://raw.githubusercontent.com/openai/codex/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/tools/$path"
-          done
-          cp patches/netbsd.patch patches/tokio-netbsd.patch upstream.toml work/
-          sed -n '/^diff --git a\/codex-rs\/core\/src\/tools\/mod.rs /,$p' patches/netbsd.patch | git apply --directory=work/upstream -
-          python3 tests/upgrade.py
-      - name: Verify native tool availability with the same model and binary
+      - name: Repeat both interactive sessions against the installed package
         uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
         with:
           release: '11.1'
@@ -55,15 +44,4 @@ jobs:
           run: |
             set -eu
             sh ci/provision.sh --disposable-guest runtime
-            mkdir /home/builder/check
-            cp -R work tests tools patches models.json upstream.toml bundle /home/builder/check/
-            chown -R builder /home/builder/check
-            su - builder -c 'set -eu
-              cd check
-              tar -xzf bundle/codex-0.180.0-netbsd-11.1-amd64.tar.gz
-              export CODEX_TEST_BINARY="$PWD/codex-0.180.0-netbsd-11.1-amd64/codex"
-              test "$(cksum -q -a SHA256 "$CODEX_TEST_BINARY")" = "27d62cde76345e6c3e98901fd858697810aee6e63b3f747b2a081c949ddb29e8"
-              export PATH=/usr/pkg/bin:/usr/bin:/bin
-              python3.13 tests/upgrade.py
-              python3.13 tests/original_cli.py
-            '
+            sh ci/test-package.sh --disposable-guest

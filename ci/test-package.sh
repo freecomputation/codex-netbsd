@@ -43,7 +43,10 @@ su - builder -c 'set -eu
     python3.13 tests/smoke.py
     result=0
     python3.13 tests/roundtrip.py || result=1
-    python3.13 tests/terminal.py || result=1
+    for trial in 1 2 3 4 5 6 7 8 9 10; do
+        echo "Interactive run $trial"
+        python3.13 tests/terminal.py || exit 1
+    done
     exit "$result"
 '
 

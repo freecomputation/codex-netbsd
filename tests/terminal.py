@@ -26,7 +26,24 @@ class TerminalExchange:
         self.received = False
         self.background = 0
 
+    def background_reply(self, text):
+        self.background += 1
+        if self.background > 4:
+            raise ValueError("unexpected number of background requests")
+        return stream(10 + self.background, {"type": "message", "id": "msg_background",
+                      "role": "assistant", "content": [{"type": "output_text", "text": text}]})
+
     def respond(self, request):
+        # The read-only title turn can race the interactive turn. It quotes the
+        # same prompt and can advertise tools, but requires a structured title.
+        fmt = (request.get("text") or {}).get("format") or {}
+        print("Loopback turn", request.get("model"), "structured:", fmt.get("type"),
+              "title:", "title" in fmt.get("schema", {}).get("properties", {}),
+              "foreground started:", self.received,
+              "tools:", len(tool_names(request)), flush=True)
+        if (fmt.get("type") == "json_schema"
+                and "title" in fmt.get("schema", {}).get("properties", {})):
+            return self.background_reply(json.dumps({"title": "Check NetBSD tools"}))
         items = request.get("input", [])
         edited = any(item.get("call_id") == EDIT and item.get("type") == "custom_tool_call_output"
                      for item in items if isinstance(item, dict))
@@ -38,15 +55,20 @@ class TerminalExchange:
             return self.shell.respond(request)
         # Auxiliary requests must never receive a tool call or the proof of a reply.
         if not edited and (self.received or not tool_names(request)):
-            self.background += 1
-            if self.background > 4:
-                raise ValueError("unexpected number of background requests")
-            return stream(10 + self.background, {"type": "message", "id": "msg_background",
-                          "role": "assistant", "content": [{"type": "output_text",
-                          "text": "NetBSD test session"}]})
+            return self.background_reply("NetBSD test session")
         if not self.received:
-            if self.prompt not in json.dumps(items):
-                raise ValueError("missing initial terminal prompt")
+            # Only a matching user text part can begin the interactive exchange.
+            if not any(
+                part.get("type") == "input_text" and part.get("text") == self.prompt
+                for item in items if isinstance(item, dict) and item.get("role") == "user"
+                for part in item.get("content", []) if isinstance(part, dict)
+            ):
+                raise ValueError("missing initial terminal prompt: " + repr([
+                    (item.get("role"), item.get("type"),
+                     [(part.get("type"), len(part.get("text", "")),
+                       self.prompt in part.get("text", "")) for part in item.get("content", [])
+                      if isinstance(part, dict)])
+                    for item in items if isinstance(item, dict)]))
             self.received = True
             if self.shell:
                 return self.shell.respond(request)
