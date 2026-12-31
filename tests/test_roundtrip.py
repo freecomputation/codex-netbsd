@@ -4,7 +4,7 @@
 import unittest
 
 from roundtrip import ANSWER, CALL, COMMAND, EDIT, HOST_MODEL, Exchange, RequiredHost, tool_names
-from terminal import TerminalExchange
+from terminal import StablePrompt, TerminalExchange
 
 
 class ExchangeTests(unittest.TestCase):
@@ -94,6 +94,16 @@ def user_message(text):
 
 
 class TerminalTests(unittest.TestCase):
+    def test_partial_or_interrupted_approval_must_settle_again(self):
+        prompt = StablePrompt("Destination: challenge.txt", "1. Yes, proceed (y)")
+        pane = "Destination: challenge.txt\n1. Yes, proceed (y)"
+        self.assertFalse(prompt.ready(pane, 0))
+        self.assertFalse(prompt.ready(pane, 1))
+        self.assertFalse(prompt.ready("1. Yes, proceed (y)", 2))
+        self.assertFalse(prompt.ready(pane, 3))
+        self.assertFalse(prompt.ready(pane, 4))
+        self.assertTrue(prompt.ready(pane, 4.5))
+
     def test_title_can_arrive_before_or_after_the_interactive_request(self):
         for model in (None, HOST_MODEL):
             with self.subTest(model=model):
