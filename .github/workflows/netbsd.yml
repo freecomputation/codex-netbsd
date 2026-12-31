@@ -48,8 +48,8 @@ jobs:
         with:
           release: '11.1'
           arch: x86_64
-          cpu: '3'
-          mem: '10240'
+          cpu: '4'
+          mem: '11264'
           sync: tar
           copyback: false
           run: |

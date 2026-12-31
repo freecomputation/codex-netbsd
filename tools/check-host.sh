@@ -19,8 +19,8 @@ cargo --version
 protoc --version
 python3.13 -V
 printf '%s\n' "$compiler" | grep -x 'host: x86_64-unknown-netbsd' >/dev/null || fail "Expected the native NetBSD Rust compiler."
-rustc --version | awk -F '[ .]' '$2 == 1 && $3 >= 95 {ok=1} END {exit !ok}' ||
-    fail "Rust 1.95 or newer is required for this build."
+rustc --version | awk -F '[ .]' '$2 == 1 && ($3 > 99 || ($3 == 99 && $4 >= 1)) {ok=1} END {exit !ok}' ||
+    fail "Rust 1.99.1 or newer is required for this build."
 tmp=$(mktemp -d "${TMPDIR:-/var/tmp}/codex-probe.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"

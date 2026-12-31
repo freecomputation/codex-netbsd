@@ -38,7 +38,7 @@ install_set() {
 
 # NetBSD 11.1 shares the 11.0 package ABI. Use the quarterly directory
 # directly because pkg_add can fail to resolve the 11.1 redirect.
-export PKG_PATH=https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/x86_64/11.0_2026Q3/All
+export PKG_PATH=https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/x86_64/11.0_2026Q4/All
 if ! command -v pkgin >/dev/null; then
     ftp -o summary.gz "$PKG_PATH/pkg_summary.gz"
     pkgin_version=$(gzip -dc summary.gz | awk -F= '/^PKGNAME=pkgin-[0-9]/ { print $2 }' | sort | tail -n 1)

@@ -9,7 +9,7 @@ clean NetBSD guest. The port is experimental. There is no binary release yet.
 ## Build from source
 
 Use a regular account on NetBSD 11.1/amd64 with the compiler set installed.
-The build uses Rust 1.95 or newer, clang, CMake, GNU Make, pkgconf, bindgen,
+The build uses Rust 1.99.1 or newer, clang, CMake, GNU Make, pkgconf, bindgen,
 protobuf, Git, Python 3.13, Perl, Bash and ripgrep from pkgsrc. Check the
 host before downloading sources.
 
