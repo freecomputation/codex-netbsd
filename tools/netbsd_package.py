@@ -98,7 +98,11 @@ def create(tree, destination):
         (work / "MESSAGE").write_text(
             "Codex has no command sandbox on NetBSD. Use an isolated guest.\n"
             "Read /usr/pkg/share/doc/codex-netbsd/USAGE.md before signing in.\n")
+        pkgtools = output("pkg_create", "-V")
+        if not re.fullmatch("[0-9]{8}", pkgtools):
+            raise ValueError("unexpected pkg_install version")
         (work / "BUILD_INFO").write_text(
+            f"PKGTOOLS_VERSION={pkgtools}\n"
             "OPSYS=NetBSD\nOS_VERSION=11.1\nMACHINE_ARCH=x86_64\n"
             "PKGPATH=local/codex-netbsd\nCATEGORIES=devel\nLICENSE=apache-2.0\n"
             "HOMEPAGE=https://github.com/freecomputation/codex-netbsd\n"

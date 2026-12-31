@@ -11,21 +11,28 @@ import subprocess
 import tempfile
 import time
 
-from roundtrip import EXE, local_provider, stream
+from roundtrip import EXE, edit_output, local_provider, request_edit, stream
 
 
 class TerminalExchange:
     def __init__(self):
         self.answer = "terminal-" + secrets.token_hex(8)
-        self.prompt = "Test the terminal reply."
+        self.nonce = secrets.token_hex(8)
+        self.prompt = "Update challenge.txt and report the result."
+        self.approved = False
         self.error = None
         self.received = False
 
     def respond(self, request):
-        if self.prompt not in json.dumps(request.get("input", [])):
-            raise ValueError("missing initial terminal prompt")
-        self.received = True
-        return stream(1, {"type": "message", "id": "msg_terminal", "role": "assistant",
+        if not self.received:
+            if self.prompt not in json.dumps(request.get("input", [])):
+                raise ValueError("missing initial terminal prompt")
+            self.received = True
+            return request_edit(1, self.nonce)
+        result = edit_output(request)
+        if not self.approved or "challenge.txt" not in result or "rejected" in result:
+            raise ValueError(f"expected one approved edit: {result[:600]}")
+        return stream(2, {"type": "message", "id": "msg_terminal", "role": "assistant",
                           "content": [{"type": "output_text", "text": self.answer}]})
 
 
@@ -35,6 +42,9 @@ def exercise(base):
         env.update(TERM="xterm-256color", LANG="en_US.UTF-8")
         socket = base / "tmux.sock"
         status = base / "exit-code"
+        target = project / "challenge.txt"
+        original = (fixture.nonce + "\n").encode()
+        target.write_bytes(original)
 
         def tmux(*args, check=True):
             return subprocess.run(
@@ -51,12 +61,21 @@ def exercise(base):
             end = time.monotonic() + 90
             while True:
                 pane = tmux("capture-pane", "-p", "-t", "probe", "-S", "-100")
-                if fixture.received and fixture.answer in pane:
+                if fixture.received and not fixture.approved and all(label in pane for label in (
+                    "Would you like to make the following edits?", "challenge.txt", "Yes, proceed"
+                )):
+                    if target.read_bytes() != original:
+                        raise RuntimeError("file changed before approval")
+                    fixture.approved = True
+                    tmux("send-keys", "-t", "probe", "y")
+                if fixture.approved and fixture.answer in pane:
                     break
                 if fixture.error or status.exists() or time.monotonic() >= end:
                     reason = f"terminal reply was not displayed\n{pane[-2400:]}"
                     raise RuntimeError(reason) from fixture.error
                 time.sleep(0.3)
+            if target.read_bytes() != b"verified " + original:
+                raise RuntimeError("approved patch did not produce the expected file contents")
             tmux("send-keys", "-t", "probe", "-l", "/quit")
             time.sleep(0.3)
             tmux("send-keys", "-t", "probe", "Enter")
@@ -68,7 +87,7 @@ def exercise(base):
                 raise RuntimeError(f"terminal did not exit cleanly\n{pane[-1600:]}")
         finally:
             tmux("kill-server", check=False)
-    print("PASS  terminal startup, prompt, rendered loopback reply and /quit")
+    print("PASS  terminal startup, patch approval, file contents, rendered reply and /quit")
 
 
 if __name__ == "__main__":

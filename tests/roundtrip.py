@@ -18,7 +18,7 @@ EXE = Path(os.environ.get("CODEX_TEST_BINARY", DEFAULT)).resolve()
 CALL = "call_netbsd"
 EDIT = "call_patch"
 COMMAND = "uname -srm && cat challenge.txt"
-ANSWER = "Native command and edit verified."
+ANSWER = "Native command and approval policy verified."
 
 
 def stream(number, item):
@@ -33,8 +33,26 @@ def stream(number, item):
     return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
 
 
+def request_edit(number, challenge):
+    patch = (
+        "*** Begin Patch\n*** Update File: challenge.txt\n@@\n"
+        f"-{challenge}\n+verified {challenge}\n*** End Patch"
+    )
+    return stream(number, {"type": "custom_tool_call", "call_id": EDIT,
+                           "name": "apply_patch", "input": patch})
+
+
+def edit_output(request):
+    results = [item for item in request["input"]
+               if item.get("type") == "custom_tool_call_output"
+               and item.get("call_id") == EDIT]
+    if len(results) != 1:
+        raise ValueError("no unique result for the file edit")
+    return json.dumps(results[0].get("output"))
+
+
 class Exchange:
-    """Require a native command result, a patch result and then a final answer."""
+    """Check a real command and ensure unattended patches still need approval."""
 
     def __init__(self, challenge):
         self.challenge = challenge
@@ -54,13 +72,9 @@ class Exchange:
             return stream(1, {"type": "function_call", "call_id": CALL,
                               "name": tool, "arguments": json.dumps(args)})
         if self.calls == 2:
-            results = [item for item in request["input"]
-                       if item.get("type") == "custom_tool_call_output"
-                       and item.get("call_id") == EDIT]
-            if len(results) != 1:
-                raise ValueError("no unique result for the file edit")
-            if "challenge.txt" not in json.dumps(results[0].get("output")):
-                raise ValueError(f"unexpected edit result: {str(results[0])[:600]}")
+            result = edit_output(request)
+            if "patch rejected" not in result or "approval settings" not in result:
+                raise ValueError(f"expected an unattended patch rejection: {result[:600]}")
             self.calls = 3
             return stream(3, {"type": "message", "id": "msg_test", "role": "assistant",
                               "content": [{"type": "output_text", "text": ANSWER}]})
@@ -74,12 +88,7 @@ class Exchange:
         if "NetBSD 11.1 amd64" not in output or self.challenge not in output:
             raise ValueError(f"unexpected native command result: {output[:600]}")
         self.calls = 2
-        patch = (
-            "*** Begin Patch\n*** Update File: challenge.txt\n@@\n"
-            f"-{self.challenge}\n+verified {self.challenge}\n*** End Patch"
-        )
-        return stream(2, {"type": "custom_tool_call", "call_id": EDIT,
-                          "name": "apply_patch", "input": patch})
+        return request_edit(2, self.challenge)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -162,7 +171,7 @@ def exercise(base):
         last = project / "answer.txt"
         result = subprocess.run(
             [EXE, "exec", "--ephemeral", "--skip-git-repo-check", "--json",
-             "--output-last-message", last, "Check the OS, then update challenge.txt."],
+             "--output-last-message", last, "Check the OS and request an edit to challenge.txt."],
             cwd=project, env=env, timeout=100, capture_output=True, text=True,
             stdin=subprocess.DEVNULL,
         )
@@ -172,9 +181,9 @@ def exercise(base):
     events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
     if not any(e["type"] == "turn.completed" for e in events) or last.read_text().strip() != ANSWER:
         raise RuntimeError("missing final message or turn completion")
-    if (project / "challenge.txt").read_bytes() != f"verified {nonce}\n".encode():
-        raise RuntimeError("file contents do not match the expected patch")
-    print("PASS  local Responses exchange, native command, file read, apply_patch and final reply")
+    if (project / "challenge.txt").read_bytes() != f"{nonce}\n".encode():
+        raise RuntimeError("an unapproved edit changed the test file")
+    print("PASS  local Responses exchange, native command, file read, patch rejection and final reply")
 
 
 if __name__ == "__main__":

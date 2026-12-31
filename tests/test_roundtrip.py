@@ -20,7 +20,7 @@ class ExchangeTests(unittest.TestCase):
             self.assertIn(b"+verified nonce", response)
             final = fixture.respond({"input": [
                 {"type": "custom_tool_call_output", "call_id": EDIT,
-                 "output": "Success. Updated the following files:\nM challenge.txt"},
+                 "output": "patch rejected: rejected by user approval settings"},
             ]})
             self.assertIn(ANSWER.encode(), final)
             self.assertEqual(fixture.calls, 3)
@@ -33,6 +33,10 @@ class ExchangeTests(unittest.TestCase):
         ]})
         with self.assertRaisesRegex(ValueError, "file edit"):
             fixture.respond({"input": []})
+        with self.assertRaisesRegex(ValueError, "unattended patch"):
+            fixture.respond({"input": [
+                {"type": "custom_tool_call_output", "call_id": EDIT, "output": "Success"},
+            ]})
         self.assertEqual(fixture.calls, 2)
 
     def test_reject_wrong_system_or_stale_file(self):
