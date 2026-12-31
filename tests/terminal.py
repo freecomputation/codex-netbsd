@@ -11,7 +11,8 @@ import subprocess
 import tempfile
 import time
 
-from roundtrip import EDIT, EXE, edit_output, local_provider, request_edit, stream
+from roundtrip import (DIRECT_MODEL, EDIT, EXE, HOST_MODEL, edit_output, local_provider,
+                       request_edit, stream)
 
 
 class TerminalExchange:
@@ -48,9 +49,9 @@ class TerminalExchange:
                           "content": [{"type": "output_text", "text": self.answer}]})
 
 
-def exercise(base):
+def exercise(base, *, model):
     fixture = TerminalExchange()
-    with local_provider(base, fixture) as (project, env):
+    with local_provider(base, fixture, model=model) as (project, env):
         env.update(TERM="xterm-256color", LANG="en_US.UTF-8")
         socket = base / "tmux.sock"
         status = base / "exit-code"
@@ -106,12 +107,13 @@ def exercise(base):
                 raise RuntimeError(f"terminal did not exit cleanly\n{pane[-1600:]}")
         finally:
             tmux("kill-server", check=False)
-    print("PASS  terminal startup, patch approval, file contents, rendered reply and /quit")
+    print(f"PASS  {model} terminal startup, patch approval, file contents, rendered reply and /quit")
 
 
 if __name__ == "__main__":
     if os.uname().sysname != "NetBSD" or os.geteuid() == 0:
         raise SystemExit("Use a disposable NetBSD guest as a regular user.")
     # Release binaries require a CODEX_HOME outside the system temp directory.
-    with tempfile.TemporaryDirectory(prefix=".codex-test-", dir=Path.home()) as directory:
-        exercise(Path(directory).resolve())
+    for model in (DIRECT_MODEL, HOST_MODEL):
+        with tempfile.TemporaryDirectory(prefix=".codex-test-", dir=Path.home()) as directory:
+            exercise(Path(directory).resolve(), model=model)

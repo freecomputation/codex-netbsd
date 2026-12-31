@@ -16,6 +16,9 @@ import threading
 
 DEFAULT = Path(__file__).resolve().parents[1] / "work/target/release/codex"
 EXE = Path(os.environ.get("CODEX_TEST_BINARY", DEFAULT)).resolve()
+# These two entries in the pinned model catalog differ in how they expose tools.
+DIRECT_MODEL = "gpt-5.5"
+HOST_MODEL = "gpt-6.3-astra"
 CALL = "call_netbsd"
 EDIT = "call_patch"
 COMMAND = "echo core-limit=$(ulimit -c) && uname -srm && cat challenge.txt"
@@ -56,7 +59,8 @@ def edit_output(request):
 class Exchange:
     """Check a real command and ensure unattended patches still need approval."""
 
-    def __init__(self, challenge):
+    def __init__(self, challenge, model=None):
+        self.model = model
         self.challenge = challenge
         self.calls = 0
         self.error = None
@@ -64,12 +68,16 @@ class Exchange:
     def respond(self, request):
         if not self.calls:
             names = {tool.get("name") for tool in request.get("tools", [])}
+            if self.model and request.get("model") != self.model:
+                raise ValueError(f"unexpected model: {request.get('model')}")
+            if self.model == HOST_MODEL and "exec" in names:
+                raise ValueError("advertised Code Mode without a local host")
             if "exec_command" in names:
                 tool, args = "exec_command", {"cmd": COMMAND, "login": False}
             elif "shell_command" in names:
                 tool, args = "shell_command", {"command": COMMAND, "login": False}
             else:
-                raise ValueError("the CLI did not advertise a supported command tool")
+                raise ValueError(f"no direct shell tool in {names}")
             self.calls = 1
             return stream(1, {"type": "function_call", "call_id": CALL,
                               "name": tool, "arguments": json.dumps(args)})
@@ -122,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def local_provider(base, fixture):
+def local_provider(base, fixture, *, model=DIRECT_MODEL):
     home, project = base / "home", base / "project"
     config = home / ".codex"
     config.mkdir(parents=True, mode=0o700)
@@ -132,7 +140,7 @@ def local_provider(base, fixture):
         port = server.server_port
         (config / "config.toml").write_text(f'''
 model_provider = "loopback"
-model = "gpt-5.5"
+model = {json.dumps(model)}
 check_for_update_on_startup = false
 web_search = "disabled"
 
@@ -168,10 +176,10 @@ stream_max_retries = 0
         raise RuntimeError("unexpected credentials in the test home")
 
 
-def exercise(base):
+def exercise(base, *, model=DIRECT_MODEL):
     nonce = secrets.token_hex(16)
-    fixture = Exchange(nonce)
-    with local_provider(base, fixture) as (project, env):
+    fixture = Exchange(nonce, model)
+    with local_provider(base, fixture, model=model) as (project, env):
         (project / "challenge.txt").write_text(nonce + "\n")
         last = project / "answer.txt"
         result = subprocess.run(
@@ -188,6 +196,37 @@ def exercise(base):
         raise RuntimeError("missing final message or turn completion")
     if (project / "challenge.txt").read_bytes() != f"{nonce}\n".encode():
         raise RuntimeError("an unapproved edit changed the test file")
+
+
+class RequiredHost:
+    """Inspect the tool list without running anything in a host-only session."""
+
+    def __init__(self):
+        self.error = None
+        self.received = False
+
+    def respond(self, request):
+        names = {tool.get("name") for tool in request.get("tools", [])}
+        if self.received or request.get("model") != HOST_MODEL:
+            raise ValueError("expected one request for the host-only model")
+        if not {"exec", "wait"} <= names or names & {"shell_command", "exec_command"}:
+            raise ValueError(f"explicit Code Mode requirement was not preserved: {names}")
+        self.received = True
+        return stream(1, {"type": "message", "id": "msg_policy", "role": "assistant",
+                          "content": [{"type": "output_text", "text": "Tool list checked."}]})
+
+
+def check_required_host(base, flags):
+    fixture = RequiredHost()
+    with local_provider(base, fixture, model=HOST_MODEL) as (project, env):
+        result = subprocess.run(
+            [EXE, *flags, "exec", "--ephemeral", "--skip-git-repo-check", "--json",
+             "List the available tools."],
+            cwd=project, env=env, timeout=100, capture_output=True, text=True,
+            stdin=subprocess.DEVNULL,
+        )
+    if result.returncode or not fixture.received:
+        raise RuntimeError(f"host-only check failed: {result.stderr[-1800:]}\n{result.stdout[-1800:]}")
 
 
 if __name__ == "__main__":
@@ -207,3 +246,11 @@ if __name__ == "__main__":
                 exc.add_note(f"session {attempt} of {args.repeat}")
                 raise
     print(f"PASS  {args.repeat} session(s): native command, core limit, read, patch refusal, reply")
+    with tempfile.TemporaryDirectory(prefix=".codex-test-", dir=Path.home()) as directory:
+        exercise(Path(directory), model=HOST_MODEL)
+    print(f"PASS  {HOST_MODEL} catalog requested code_mode_only, direct shell and patch refusal")
+    for flags in (["--enable", "code_mode_only"],
+                  ["-c", "features.code_mode_host.disable_in_process_fallback=true"]):
+        with tempfile.TemporaryDirectory(prefix=".codex-test-", dir=Path.home()) as directory:
+            check_required_host(Path(directory), flags)
+        print(f"PASS  no direct shell with {' '.join(flags)}")

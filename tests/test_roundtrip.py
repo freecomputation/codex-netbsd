@@ -3,7 +3,7 @@
 
 import unittest
 
-from roundtrip import ANSWER, CALL, COMMAND, EDIT, Exchange
+from roundtrip import ANSWER, CALL, COMMAND, EDIT, HOST_MODEL, Exchange, RequiredHost
 from terminal import TerminalExchange
 
 
@@ -25,6 +25,26 @@ class ExchangeTests(unittest.TestCase):
             ]})
             self.assertIn(ANSWER.encode(), final)
             self.assertEqual(fixture.calls, 3)
+
+    def test_host_model_needs_direct_tools_when_host_is_missing(self):
+        fixture = Exchange("nonce", HOST_MODEL)
+        for name in ["exec", "shell_command"]:
+            with self.assertRaisesRegex(ValueError, "unexpected model"):
+                fixture.respond({"model": "other", "tools": [{"name": name}]})
+        with self.assertRaisesRegex(ValueError, "without a local host"):
+            fixture.respond({"model": HOST_MODEL, "tools": [{"name": "exec"}]})
+        response = fixture.respond({"model": HOST_MODEL, "tools": [{"name": "exec_command"}]})
+        self.assertIn(COMMAND.encode(), response)
+
+    def test_required_host_rejects_direct_tools(self):
+        fixture = RequiredHost()
+        names = [{"name": "exec"}, {"name": "wait"}]
+        for invalid in [names[:1], names + [{"name": "shell_command"}],
+                        names + [{"name": "exec_command"}]]:
+            with self.assertRaisesRegex(ValueError, "requirement"):
+                fixture.respond({"model": HOST_MODEL, "tools": invalid})
+        fixture.respond({"model": HOST_MODEL, "tools": names})
+        self.assertTrue(fixture.received)
 
     def test_incomplete_edit_is_rejected(self):
         fixture = Exchange("nonce")
