@@ -60,6 +60,9 @@ class TerminalTests(unittest.TestCase):
         fixture = TerminalExchange()
         call = fixture.respond({"input": [fixture.prompt], "tools": [{"name": "apply_patch"}]})
         self.assertIn(fixture.nonce.encode(), call)
+        other = fixture.respond({"input": [{"type": "message"}], "tools": [{"name": "extra"}]})
+        self.assertNotIn(fixture.answer.encode(), other)
+        self.assertNotIn(b"apply_patch", other)
         output = {"input": [
             {"type": "custom_tool_call_output", "call_id": EDIT, "output": "M challenge.txt"},
         ]}

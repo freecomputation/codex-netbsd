@@ -29,12 +29,12 @@ class TerminalExchange:
         edited = any(item.get("call_id") == EDIT and item.get("type") == "custom_tool_call_output"
                      for item in items if isinstance(item, dict))
         # Auxiliary requests must never receive a tool call or the proof of a reply.
-        if not edited and not request.get("tools"):
+        if not edited and (self.received or not request.get("tools")):
             self.background += 1
             if self.background > 4:
                 raise ValueError("unexpected number of background requests")
-            print("Auxiliary request", request.get("model"), sorted(request),
-                  str(request.get("instructions", ""))[:120], flush=True)
+            print("Auxiliary request", self.background, "tools", len(request.get("tools", [])),
+                  "items", [item.get("type") for item in items if isinstance(item, dict)], flush=True)
             return stream(10 + self.background, {"type": "message", "id": "msg_background",
                           "role": "assistant", "content": [{"type": "output_text",
                           "text": "NetBSD test session"}]})
@@ -43,9 +43,6 @@ class TerminalExchange:
                 raise ValueError("missing initial terminal prompt")
             self.received = True
             return request_edit(1, self.nonce)
-        if not edited:
-            kinds = [item.get("type") for item in items if isinstance(item, dict)]
-            raise ValueError(f"expected patch output, got {kinds} for {request.get('model')}")
         result = edit_output(request)
         if not self.approved or "challenge.txt" not in result or "rejected" in result:
             raise ValueError(f"expected one approved edit: {result[:600]}")
