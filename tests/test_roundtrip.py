@@ -105,6 +105,20 @@ class TerminalTests(unittest.TestCase):
         fixture.approved = True
         self.assertIn(fixture.answer.encode(), fixture.respond(output))
 
+    def test_shell_result_is_required_before_interactive_patch(self):
+        fixture = TerminalExchange(check_shell=True)
+        request = {"model": HOST_MODEL, "input": [fixture.prompt],
+                   "tools": [{"name": "shell_command"}, {"name": "apply_patch"}]}
+        call = fixture.respond(request)
+        self.assertIn(COMMAND.encode(), call)
+        self.assertNotIn(fixture.nonce.encode(), call)
+        result = {"type": "function_call_output", "call_id": CALL, "output": "wrong value"}
+        with self.assertRaisesRegex(ValueError, "native command result"):
+            fixture.respond({"input": [result]})
+        result["output"] = "core-limit=0 NetBSD 11.1 amd64 " + fixture.nonce
+        self.assertIn(b"apply_patch", fixture.respond({"input": [result]}))
+        self.assertEqual(fixture.shell.calls, 2)
+
     def test_background_request_cannot_produce_a_patch_or_proof(self):
         fixture = TerminalExchange()
         response = fixture.respond({"input": [fixture.prompt], "tools": []})

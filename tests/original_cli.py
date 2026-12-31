@@ -20,6 +20,11 @@ def main():
         # No overrides. The original CLI should offer exec and wait, not shell commands.
         roundtrip.check_required_host(base / "original", [])
         print("REPRODUCED  missing direct shell on the original binary", flush=True)
+        roundtrip.check_required_host(base / "user", ["--enable", "code_mode_only"])
+        roundtrip.check_required_host(
+            base / "strict", ["-c", "features.code_mode_host.disable_in_process_fallback=true"]
+        )
+        print("PASS  the original host-only requirements are recognized", flush=True)
 
         # Keep the same model and wire format, changing only its tool mode locally.
         models = json.loads(Path("models.json").read_text())["models"]
