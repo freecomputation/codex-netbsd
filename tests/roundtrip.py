@@ -158,7 +158,6 @@ def local_provider(base, fixture, *, model=DIRECT_MODEL):
 model_provider = "loopback"
 model = {json.dumps(model)}
 check_for_update_on_startup = false
-web_search = "disabled"
 
 [projects.{json.dumps(str(project))}]
 trust_level = "trusted"
@@ -172,6 +171,7 @@ base_url = "http://127.0.0.1:{port}/v1"
 wire_api = "responses"
 requires_openai_auth = false
 supports_websockets = false
+supports_standalone_web_search = true
 request_max_retries = 0
 stream_max_retries = 0
 ''')

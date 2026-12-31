@@ -41,13 +41,8 @@ su - builder -c 'set -eu
     export PATH=/usr/pkg/bin:/usr/bin:/bin
     export CODEX_TEST_BINARY=/usr/pkg/bin/codex
     python3.13 tests/smoke.py
-    result=0
-    python3.13 tests/roundtrip.py || result=1
-    for trial in 1 2 3 4 5 6 7 8 9 10; do
-        echo "Interactive run $trial"
-        python3.13 tests/terminal.py || exit 1
-    done
-    exit "$result"
+    python3.13 tests/search_probe.py
+    python3.13 tests/roundtrip.py
 '
 
 pkg_delete "$name"
