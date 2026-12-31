@@ -59,10 +59,15 @@ failed process launch to work around this problem.
 
 The [regression test](../tests/child_pipes.rs) deliberately waits for the
 child before registering the pipes, then checks both streams to EOF. A
-second child checks live stdin and stdout. The test uses the same compiled
-Tokio library as the CLI. Run `python3.13 tools/check-pipes.py` after
-building. To exercise the whole command path repeatedly, run
-`python3.13 tests/roundtrip.py --repeat 60`.
+second child checks live stdin and stdout.
+
+* After preparation, `sh tools/compare-pipes.sh` compares a temporary copy
+  with the patch reversed against the patched library. Both builds use the
+  offline dependency set. The script repeats the patched test 30 times.
+* After the CLI build, `python3.13 tools/check-pipes.py` links the same
+  test to the exact Tokio library used to build the CLI.
+* `python3.13 tests/roundtrip.py --repeat 60` checks the full command path
+  in new processes. A single failed session fails the check.
 
 ## NetBSD library interfaces
 
