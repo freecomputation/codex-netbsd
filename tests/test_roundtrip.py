@@ -39,6 +39,10 @@ class ExchangeTests(unittest.TestCase):
                 {"type": "custom_tool_call_output", "call_id": EDIT, "output": "Success"},
             ]})
         self.assertEqual(fixture.calls, 2)
+        final = fixture.respond({"input": [
+            {"type": "custom_tool_call_output", "call_id": EDIT, "output": "approval request failed"},
+        ]})
+        self.assertIn(ANSWER.encode(), final)
 
     def test_reject_wrong_system_or_stale_file(self):
         for output in ("Linux x86_64 nonce", "NetBSD 11.1 amd64 old"):

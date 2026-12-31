@@ -37,8 +37,10 @@ su - builder -c 'set -eu
     export PATH=/usr/pkg/bin:/usr/bin:/bin
     export CODEX_TEST_BINARY=/usr/pkg/bin/codex
     python3.13 tests/smoke.py
-    python3.13 tests/roundtrip.py
-    python3.13 tests/terminal.py
+    result=0
+    python3.13 tests/roundtrip.py || result=1
+    python3.13 tests/terminal.py || result=1
+    exit "$result"
 '
 
 pkg_delete "$name"

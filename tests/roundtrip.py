@@ -48,7 +48,8 @@ def edit_output(request):
                and item.get("call_id") == EDIT]
     if len(results) != 1:
         raise ValueError("no unique result for the file edit")
-    return json.dumps(results[0].get("output"))
+    output = results[0]["output"]
+    return output if isinstance(output, str) else json.dumps(output)
 
 
 class Exchange:
@@ -73,7 +74,10 @@ class Exchange:
                               "name": tool, "arguments": json.dumps(args)})
         if self.calls == 2:
             result = edit_output(request)
-            if "patch rejected" not in result or "approval settings" not in result:
+            # An unattended CLI can reject the patch before asking, or fail
+            # to obtain approval. Both must leave the file untouched.
+            refused = "patch rejected" in result and "approval settings" in result
+            if not refused and result != "approval request failed":
                 raise ValueError(f"expected an unattended patch rejection: {result[:600]}")
             self.calls = 3
             return stream(3, {"type": "message", "id": "msg_test", "role": "assistant",
