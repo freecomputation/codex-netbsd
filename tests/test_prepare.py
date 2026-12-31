@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests of the port's source integrity checks, without any network access."""
+
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools import prepare
+
+
+class ResolutionTests(unittest.TestCase):
+    def setUp(self):
+        self.remote = {"name": "dependency", "version": "1.2.3",
+                       "source": prepare.REGISTRY, "checksum": "a" * 64}
+        self.before = [self.remote, {"name": "removed", "source": "git+example",
+                                    "version": "1"}]
+        self.local = [{"name": "nix", "version": v}
+                      for v in prepare.PIN["nix"]["versions"]]
+
+    def test_workspace_changes_and_removals(self):
+        prepare.verify_resolution(self.before, [self.remote, *self.local])
+
+    def test_new_external_source_or_version(self):
+        for field, value in [("checksum", "b" * 64), ("version", "1.2.4"),
+                             ("source", "git+other"), ("name", "unreviewed")]:
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "unexpected"):
+                prepare.verify_resolution(self.before, [dict(self.remote, **{field: value}),
+                                                         *self.local])
+
+    def test_absent_local_override(self):
+        with self.assertRaisesRegex(ValueError, "missing local override"):
+            prepare.verify_resolution(self.before, self.local[1:])
+
+    def test_v8_dependency(self):
+        with self.assertRaisesRegex(ValueError, "V8"):
+            prepare.verify_resolution(self.before, self.local + [{"name": "v8"}])
+
+
+class PatchTests(unittest.TestCase):
+    def test_only_one_flag_is_guarded(self):
+        key = "        IFF_NOTRAILERS as IflagsType;"
+        body = "prefix\n" + key + "\nsuffix"
+        fixed = prepare.patch_flags(body)
+        self.assertIn('#[cfg(not(target_os = "netbsd"))]\n' + key, fixed)
+        self.assertTrue(fixed.startswith("prefix\n"))
+        self.assertTrue(fixed.endswith("\nsuffix"))
+        for bad in ["", key + "\n" + key]:
+            with self.assertRaises(ValueError):
+                prepare.patch_flags(bad)
+
+    def test_archive_digest_is_enforced_before_extraction(self):
+        data = b"synthetic archive"
+        with tempfile.TemporaryDirectory() as tmp, patch("urllib.request.urlopen") as urlopen:
+            dest = Path(tmp) / "probe"
+            src = urlopen.return_value.__enter__.return_value
+            src.geturl.return_value = "https://example.invalid/probe"
+            src.read.side_effect = [data, b"", data, b""]
+            prepare.download(src.geturl(), dest, hashlib.sha256(data).hexdigest())
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                prepare.download(src.geturl(), dest, "0" * 64)
+
+
+if __name__ == "__main__":
+    unittest.main()

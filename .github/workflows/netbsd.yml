@@ -16,29 +16,46 @@ permissions:
   contents: read
 
 concurrency:
-  group: netbsd-amd64-${{ github.ref }}
+  group: codex-native-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   native:
-    name: Native toolchain
+    name: Build and test the CLI
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Verify the compiler and C headers in a fresh NetBSD guest
+      - name: Test dependency and patch checks
+        run: |
+          python3 -m unittest discover -s tests -v
+          for file in tools/*.sh ci/*.sh; do sh -n "$file"; done
+      - name: Verify the pinned release and prepare offline sources
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          cargo --version
+          python3 tools/prepare.py "$RUNNER_TEMP/work"
+          tar -C "$RUNNER_TEMP" -czf offline.tar.gz work
+          rm -rf "$RUNNER_TEMP/work"
+          sha256sum offline.tar.gz
+          df -h .
+      - name: Provision the NetBSD guest and verify the native compiler
         uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
         with:
           release: '11.1'
           arch: x86_64
           cpu: '3'
           mem: '10240'
-          sync: tar
+          sync: rsync
           copyback: false
           run: |
             set -eu
             sh ci/provision.sh --disposable-guest
-            cp tools/check-host.sh /home/builder/check-host.sh
-            su - builder -c 'sh check-host.sh'
+            sh ci/guest.sh
+      - name: Build Codex with the native Rust toolchain
+        run: ssh netbsd "su - builder -c 'cd port && JOBS=3 sh tools/build.sh'"
+      - name: Check startup and unsupported sandbox behavior
+        run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tests/smoke.py'"
