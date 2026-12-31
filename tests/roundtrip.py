@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Exercise codex exec and a real shell against a loopback Responses fixture."""
+"""Test native command execution and file editing with a loopback provider."""
 
+from contextlib import contextmanager
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
@@ -12,10 +13,12 @@ import tempfile
 import threading
 
 
-EXE = Path(__file__).resolve().parents[1] / "work/target/release/codex"
+DEFAULT = Path(__file__).resolve().parents[1] / "work/target/release/codex"
+EXE = Path(os.environ.get("CODEX_TEST_BINARY", DEFAULT)).resolve()
 CALL = "call_netbsd"
+EDIT = "call_patch"
 COMMAND = "uname -srm && cat challenge.txt"
-ANSWER = "Native command verified."
+ANSWER = "Native command and approval policy verified."
 
 
 def stream(number, item):
@@ -30,8 +33,26 @@ def stream(number, item):
     return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
 
 
+def request_edit(number, challenge):
+    patch = (
+        "*** Begin Patch\n*** Update File: challenge.txt\n@@\n"
+        f"-{challenge}\n+verified {challenge}\n*** End Patch"
+    )
+    return stream(number, {"type": "custom_tool_call", "call_id": EDIT,
+                           "name": "apply_patch", "input": patch})
+
+
+def edit_output(request):
+    results = [item for item in request["input"]
+               if item.get("type") == "custom_tool_call_output"
+               and item.get("call_id") == EDIT]
+    if len(results) != 1:
+        raise ValueError("no unique result for the file edit")
+    return json.dumps(results[0].get("output"))
+
+
 class Exchange:
-    """The fixture supplies a fixed command and checks its result on the next turn."""
+    """Check a real command and ensure unattended patches still need approval."""
 
     def __init__(self, challenge):
         self.challenge = challenge
@@ -50,6 +71,13 @@ class Exchange:
             self.calls = 1
             return stream(1, {"type": "function_call", "call_id": CALL,
                               "name": tool, "arguments": json.dumps(args)})
+        if self.calls == 2:
+            result = edit_output(request)
+            if "patch rejected" not in result or "approval settings" not in result:
+                raise ValueError(f"expected an unattended patch rejection: {result[:600]}")
+            self.calls = 3
+            return stream(3, {"type": "message", "id": "msg_test", "role": "assistant",
+                              "content": [{"type": "output_text", "text": ANSWER}]})
         if self.calls != 1:
             raise ValueError("unexpected extra response request")
         results = [item["output"] for item in request["input"]
@@ -60,8 +88,7 @@ class Exchange:
         if "NetBSD 11.1 amd64" not in output or self.challenge not in output:
             raise ValueError(f"unexpected native command result: {output[:600]}")
         self.calls = 2
-        return stream(2, {"type": "message", "id": "msg_test", "role": "assistant",
-                          "content": [{"type": "output_text", "text": ANSWER}]})
+        return request_edit(2, self.challenge)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -89,14 +116,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def exercise(base):
+@contextmanager
+def local_provider(base, fixture):
     home, project = base / "home", base / "project"
     config = home / ".codex"
     config.mkdir(parents=True, mode=0o700)
     project.mkdir()
-    nonce = secrets.token_hex(16)
-    (project / "challenge.txt").write_text(nonce + "\n")
-    fixture = Exchange(nonce)
     with HTTPServer(("127.0.0.1", 0), Handler) as server:
         server.fixture = fixture
         port = server.server_port
@@ -105,6 +130,9 @@ model_provider = "loopback"
 model = "gpt-5.5"
 check_for_update_on_startup = false
 web_search = "disabled"
+
+[projects.{json.dumps(str(project))}]
+trust_level = "trusted"
 
 [analytics]
 enabled = false
@@ -122,34 +150,45 @@ stream_max_retries = 0
                "PATH": "/usr/pkg/bin:/usr/bin:/bin", "SHELL": "/usr/pkg/bin/bash",
                "CODEX_NETBSD_ACK_NO_SANDBOX": "1", "LANG": "C",
                "NO_PROXY": "127.0.0.1,localhost"}
-        last = project / "answer.txt"
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            result = subprocess.run(
-                [EXE, "exec", "--ephemeral", "--skip-git-repo-check", "--json",
-                 "--output-last-message", last, "Check the operating system and challenge file."],
-                cwd=project, env=env, timeout=100, capture_output=True, text=True,
-                stdin=subprocess.DEVNULL,
-            )
+            yield project, env
         finally:
             server.shutdown()
             thread.join()
     if fixture.error:
         raise RuntimeError("invalid Responses exchange") from fixture.error
-    if result.returncode or fixture.calls != 2:
+    if (config / "auth.json").exists():
+        raise RuntimeError("unexpected credentials in the test home")
+
+
+def exercise(base):
+    nonce = secrets.token_hex(16)
+    fixture = Exchange(nonce)
+    with local_provider(base, fixture) as (project, env):
+        (project / "challenge.txt").write_text(nonce + "\n")
+        last = project / "answer.txt"
+        result = subprocess.run(
+            [EXE, "exec", "--ephemeral", "--skip-git-repo-check", "--json",
+             "--output-last-message", last, "Check the OS and request an edit to challenge.txt."],
+            cwd=project, env=env, timeout=100, capture_output=True, text=True,
+            stdin=subprocess.DEVNULL,
+        )
+    if result.returncode or fixture.calls != 3:
         raise RuntimeError(f"exec returned {result.returncode} after {fixture.calls} requests\n"
                            f"{result.stderr[-1800:]}\n{result.stdout[-1800:]}")
     events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
     if not any(e["type"] == "turn.completed" for e in events) or last.read_text().strip() != ANSWER:
         raise RuntimeError("missing final message or turn completion")
-    if (config / "auth.json").exists():
-        raise RuntimeError("unexpected credentials in the test home")
-    print("PASS  loopback Responses exchange, native command, workspace read and final message")
+    if (project / "challenge.txt").read_bytes() != f"{nonce}\n".encode():
+        raise RuntimeError("an unapproved edit changed the test file")
+    print("PASS  local Responses exchange, native command, file read, patch rejection and final reply")
 
 
 if __name__ == "__main__":
     if os.uname().sysname != "NetBSD" or os.geteuid() == 0:
         raise SystemExit("Use a disposable NetBSD guest as a regular user.")
-    with tempfile.TemporaryDirectory() as directory:
+    # Release binaries require a CODEX_HOME outside the system temp directory.
+    with tempfile.TemporaryDirectory(prefix=".codex-test-", dir=Path.home()) as directory:
         exercise(Path(directory))

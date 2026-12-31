@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The loopback fixture must check the actual tool output before it can pass."""
 
-import json
 import unittest
 
-from roundtrip import ANSWER, CALL, COMMAND, Exchange
+from roundtrip import ANSWER, CALL, COMMAND, EDIT, Exchange
+from terminal import TerminalExchange
 
 
 class ExchangeTests(unittest.TestCase):
@@ -17,8 +17,28 @@ class ExchangeTests(unittest.TestCase):
                 {"type": "function_call_output", "call_id": CALL,
                  "output": "NetBSD 11.1 amd64\nnonce"},
             ]})
-            self.assertIn(ANSWER.encode(), response)
-            self.assertEqual(fixture.calls, 2)
+            self.assertIn(b"apply_patch", response)
+            self.assertIn(b"+verified nonce", response)
+            final = fixture.respond({"input": [
+                {"type": "custom_tool_call_output", "call_id": EDIT,
+                 "output": "patch rejected: rejected by user approval settings"},
+            ]})
+            self.assertIn(ANSWER.encode(), final)
+            self.assertEqual(fixture.calls, 3)
+
+    def test_incomplete_edit_is_rejected(self):
+        fixture = Exchange("nonce")
+        fixture.respond({"tools": [{"name": "exec_command"}]})
+        fixture.respond({"input": [
+            {"type": "function_call_output", "call_id": CALL, "output": "NetBSD 11.1 amd64 nonce"},
+        ]})
+        with self.assertRaisesRegex(ValueError, "file edit"):
+            fixture.respond({"input": []})
+        with self.assertRaisesRegex(ValueError, "unattended patch"):
+            fixture.respond({"input": [
+                {"type": "custom_tool_call_output", "call_id": EDIT, "output": "Success"},
+            ]})
+        self.assertEqual(fixture.calls, 2)
 
     def test_reject_wrong_system_or_stale_file(self):
         for output in ("Linux x86_64 nonce", "NetBSD 11.1 amd64 old"):
@@ -29,3 +49,30 @@ class ExchangeTests(unittest.TestCase):
                     {"type": "function_call_output", "call_id": CALL, "output": output},
                 ]})
             self.assertEqual(fixture.calls, 1)
+
+
+class TerminalTests(unittest.TestCase):
+    def test_ui_must_approve_an_edit_before_the_reply(self):
+        fixture = TerminalExchange()
+        call = fixture.respond({"input": [fixture.prompt], "tools": [{"name": "apply_patch"}]})
+        self.assertIn(fixture.nonce.encode(), call)
+        output = {"input": [
+            {"type": "custom_tool_call_output", "call_id": EDIT, "output": "M challenge.txt"},
+        ]}
+        with self.assertRaisesRegex(ValueError, "approved edit"):
+            fixture.respond(output)
+        fixture.approved = True
+        self.assertIn(fixture.answer.encode(), fixture.respond(output))
+
+    def test_background_request_cannot_produce_a_patch_or_proof(self):
+        fixture = TerminalExchange()
+        response = fixture.respond({"input": [fixture.prompt], "tools": []})
+        self.assertNotIn(b"apply_patch", response)
+        self.assertNotIn(fixture.answer.encode(), response)
+        self.assertFalse(fixture.received)
+
+    def test_unrelated_prompt_is_not_an_edit_request(self):
+        fixture = TerminalExchange()
+        with self.assertRaisesRegex(ValueError, "terminal prompt"):
+            fixture.respond({"input": ["something else"], "tools": [{"name": "apply_patch"}]})
+        self.assertFalse(fixture.received)

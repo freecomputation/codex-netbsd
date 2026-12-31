@@ -39,9 +39,11 @@ network use. It does not confine arbitrary build scripts.
 
 ## Build and test boundaries
 
-The host prepares source files. The NetBSD guest runs the compiler, linker
-and executable. The CI provisioning script is meant only for that disposable
-guest. It configures pkgin and creates an unprivileged build account.
+The Linux CI runner fetches and checks the sources. The first NetBSD guest
+runs the compiler, linker and CLI. A second NetBSD guest installs the
+runtime dependencies and test tools without the Rust toolchain. The CI
+provisioning script configures pkgin and creates an unprivileged account
+in each disposable guest. Do not run it on an existing system.
 The [quarterly package directory](https://cdn.netbsd.org/pub/pkgsrc/packages/NetBSD/x86_64/11.0_2026Q4/All/)
 is the 11.x package set used for this baseline. Package repositories can
 change. The archive records installed versions and makes no claim of
@@ -50,17 +52,45 @@ byte-for-byte reproducibility.
 The following checks have distinct purposes.
 
 * `python3 -m unittest discover -s tests -v` checks the source verification
-  logic and simulated response protocol without downloading dependencies.
+  logic, packaging inputs and simulated response protocol offline.
 * `sh tools/check-host.sh` compiles a Rust probe, runs it, and generates
   bindings from NetBSD headers.
-* `python3.13 tests/smoke.py` checks help, version, session acknowledgement
-  and the explicit error for an unsupported sandbox.
+* `python3.13 tests/smoke.py` checks help, version, session acknowledgement,
+  the signed-out state and the explicit error for an unsupported sandbox.
 * `python3.13 tests/roundtrip.py` uses a new home, a temporary workspace
-  and an HTTP server bound to loopback. It asks the CLI to run a fixed
-  command. The fixture returns the final response only after it receives
-  the guest OS identification and the random contents of the test file.
+  and an HTTP server bound to loopback. After checking the OS and the
+  random contents of the test file, the server requests a file edit. The
+  test checks the exact bytes on disk and the CLI's final message.
+* `python3.13 tests/terminal.py` drives the UI in a private tmux session.
+  A random reply must appear in the terminal and the CLI must exit cleanly.
+* In the second guest, `ci/test-package.sh` checks installation, ownership,
+  binary identity, runtime behavior and removal.
 
-Neither runtime test uses an OpenAI account. Do not add credentials to CI.
+The runtime tests use temporary homes. Do not add credentials to CI.
+
+## Package a local build
+
+Use a clean port checkout and finish the [build and runtime checks](../README.md#build-locally)
+first. Run these commands from the repository root as the build user. The
+commit recorded in the archive identifies the port checkout. A modified
+checkout would make that record misleading.
+
+```sh
+git status --short
+python3.13 tools/package.py "$(git rev-parse HEAD)"
+(cd out && cksum -a SHA256 -c SHA256)
+name=codex-0.180.0-netbsd-11.1-amd64
+tar -xzf "out/$name.tar.gz" -C work
+python3.13 tools/netbsd_package.py "work/$name" out/pkg
+(cd out/pkg && cksum -a SHA256 -c SHA256)
+```
+
+The first script collects compiler records, license files, the dynamic
+linker report and the resolved lockfile. The second checks the upstream pin,
+platform, patch and file hashes. It uses `pkg_create` with the installation
+prefix `/usr/pkg` and records the runtime dependencies. Neither script
+installs files on the build host. Treat the input tree as trusted code.
+Only package your own build.
 
 ## Updating the pin
 

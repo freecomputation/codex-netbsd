@@ -33,8 +33,6 @@ def capture(*args):
 
 def notices(staging):
     """Match Cargo's compiler records to metadata, including local crate overrides."""
-    os.environ["PATH"] = "/usr/pkg/bin:/usr/pkg/sbin:/usr/bin:/usr/sbin:/bin:/sbin"
-    os.environ["CARGO_HOME"] = str(WORK / "cargo-home")
     metadata = json.loads(capture("cargo", "metadata", "--frozen", "--format-version=1",
                                   "--filter-platform", "x86_64-unknown-netbsd"))
     packages = {p["id"]: p for p in metadata["packages"]}
@@ -44,7 +42,9 @@ def notices(staging):
             event = json.loads(line)
             if event.get("reason") == "compiler-artifact":
                 used.add(event["package_id"])
-    if not used or not any(packages[key]["name"] == "codex-cli" for key in used):
+    if used - packages.keys():
+        raise RuntimeError(f"unknown compiled crates: {sorted(used - packages.keys())}")
+    if not any(packages[key]["name"] == "codex-cli" for key in used):
         raise RuntimeError("missing compiler records for codex-cli")
     rows = []
     for key in sorted(used):
@@ -74,8 +74,16 @@ def notices(staging):
 def main(revision):
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("expected the full port commit ID")
-    if os.geteuid() == 0 or os.uname().sysname != "NetBSD":
-        raise RuntimeError("package as a regular NetBSD user")
+    os.environ["PATH"] = "/usr/pkg/bin:/usr/pkg/sbin:/usr/bin:/usr/sbin:/bin:/sbin"
+    os.environ["CARGO_HOME"] = str(WORK / "cargo-home")
+    if os.geteuid() == 0 or capture("uname", "-srm") != "NetBSD 11.1 amd64":
+        raise RuntimeError("package as a regular NetBSD 11.1/amd64 user")
+    if not (ROOT / "NOTICE").read_bytes().startswith((SOURCE / "NOTICE").read_bytes()):
+        raise RuntimeError("port NOTICE must retain upstream notices")
+    for source, copy in [(ROOT / "upstream.toml", WORK / "upstream.toml"),
+                         (ROOT / "patches/netbsd.patch", WORK / "netbsd.patch")]:
+        if source.read_bytes() != copy.read_bytes():
+            raise RuntimeError(f"{source.name} changed after preparing sources")
     name = f"codex-{PIN['version']}-netbsd-11.1-amd64"
     out = ROOT / "out"
     out.mkdir(exist_ok=True)
@@ -85,7 +93,7 @@ def main(revision):
         exe = tree / "codex"
         shutil.copyfile(WORK / "target/release/codex", exe)
         exe.chmod(0o755)
-        for path in [SOURCE / "LICENSE", SOURCE / "NOTICE", ROOT / "upstream.toml",
+        for path in [SOURCE / "LICENSE", ROOT / "NOTICE", ROOT / "upstream.toml",
                      ROOT / "patches/netbsd.patch", WORKSPACE / "Cargo.lock",
                      ROOT / "USAGE.md"]:
             shutil.copyfile(path, tree / path.name)
@@ -95,10 +103,13 @@ def main(revision):
             raise RuntimeError(dependencies)
         build = {
             "port": revision, "upstream": PIN, "system": capture("uname", "-srm"),
+            "source": f"https://github.com/freecomputation/codex-netbsd/tree/{revision}",
             "rustc": capture("rustc", "-vV"), "cargo": capture("cargo", "-V"),
             "protoc": capture("protoc", "--version"), "cli": capture(exe, "--version"),
             "sha256": {p.name: digest(p) for p in [exe, tree / "Cargo.lock", tree / "netbsd.patch"]},
         }
+        if build["cli"] != "codex-cli " + PIN["version"]:
+            raise RuntimeError(f"unexpected executable version: {build['cli']}")
         (tree / "build.json").write_text(json.dumps(build, indent=2) + "\n")
         (tree / "libraries.txt").write_text(dependencies + "\n")
         package_list = sorted(row.split()[0] for row in capture("pkg_info").splitlines() if row)
