@@ -3,7 +3,7 @@
 
 import unittest
 
-from roundtrip import ANSWER, CALL, COMMAND, EDIT, HOST_MODEL, Exchange, RequiredHost
+from roundtrip import ANSWER, CALL, COMMAND, EDIT, HOST_MODEL, Exchange, RequiredHost, tool_names
 from terminal import TerminalExchange
 
 
@@ -25,6 +25,16 @@ class ExchangeTests(unittest.TestCase):
             ]})
             self.assertIn(ANSWER.encode(), final)
             self.assertEqual(fixture.calls, 3)
+
+    def test_responses_lite_declarations(self):
+        namespace = {"type": "namespace", "name": "functions",
+                     "tools": [{"name": "exec_command"}, {"name": "apply_patch"}]}
+        unrelated = {"type": "namespace", "name": "plugin", "tools": [{"name": "exec"}]}
+        request = {"model": HOST_MODEL, "input": [
+            {"type": "message", "tools": [{"name": "wait"}]},
+            {"type": "additional_tools", "tools": [unrelated, namespace]}]}
+        self.assertEqual(tool_names(request), {"exec_command", "apply_patch"})
+        self.assertIn(COMMAND.encode(), Exchange("nonce", HOST_MODEL).respond(request))
 
     def test_host_model_needs_direct_tools_when_host_is_missing(self):
         fixture = Exchange("nonce", HOST_MODEL)

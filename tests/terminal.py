@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from roundtrip import (DIRECT_MODEL, EDIT, EXE, HOST_MODEL, edit_output, local_provider,
-                       request_edit, stream)
+                       request_edit, stream, tool_names)
 
 
 class TerminalExchange:
@@ -30,7 +30,7 @@ class TerminalExchange:
         edited = any(item.get("call_id") == EDIT and item.get("type") == "custom_tool_call_output"
                      for item in items if isinstance(item, dict))
         # Auxiliary requests must never receive a tool call or the proof of a reply.
-        if not edited and (self.received or not request.get("tools")):
+        if not edited and (self.received or not tool_names(request)):
             self.background += 1
             if self.background > 4:
                 raise ValueError("unexpected number of background requests")

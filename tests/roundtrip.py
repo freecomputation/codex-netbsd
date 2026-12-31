@@ -37,6 +37,22 @@ def stream(number, item):
     return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
 
 
+def tool_names(request):
+    """Read top-level tools and the default namespace in Responses Lite."""
+    tools = list(request.get("tools") or [])
+    for item in request.get("input", []):
+        if isinstance(item, dict) and item.get("type") == "additional_tools":
+            tools.extend(item["tools"])
+    names = set()
+    for tool in tools:
+        if tool.get("type") == "namespace":
+            if tool.get("name") == "functions":
+                names.update(entry["name"] for entry in tool["tools"])
+        elif "name" in tool:
+            names.add(tool["name"])
+    return names
+
+
 def request_edit(number, challenge):
     patch = (
         "*** Begin Patch\n*** Update File: challenge.txt\n@@\n"
@@ -67,7 +83,7 @@ class Exchange:
 
     def respond(self, request):
         if not self.calls:
-            names = {tool.get("name") for tool in request.get("tools", [])}
+            names = tool_names(request)
             if self.model and request.get("model") != self.model:
                 raise ValueError(f"unexpected model: {request.get('model')}")
             if self.model == HOST_MODEL and "exec" in names:
@@ -206,7 +222,7 @@ class RequiredHost:
         self.received = False
 
     def respond(self, request):
-        names = {tool.get("name") for tool in request.get("tools", [])}
+        names = tool_names(request)
         if self.received or request.get("model") != HOST_MODEL:
             raise ValueError("expected one request for the host-only model")
         if not {"exec", "wait"} <= names or names & {"shell_command", "exec_command"}:
