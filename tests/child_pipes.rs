@@ -9,7 +9,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStderr, ChildStdout};
 
 async fn after_exit() -> io::Result<()> {
+    // Do not pass toolchain settings such as MALLOC_CONF to the fixture.
     let mut child = Command::new("/bin/sh")
+        .env_clear()
         .args(["-c", "printf out; printf err >&2"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -34,6 +36,7 @@ async fn after_exit() -> io::Result<()> {
 
 async fn while_running() -> io::Result<()> {
     let mut child = tokio::process::Command::new("/bin/cat")
+        .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -15,6 +15,7 @@ export CARGO_HOME="$root/work/cargo-home" CARGO_NET_OFFLINE=true
 export CARGO_TARGET_DIR="$testdir/target"
 export GIT_CEILING_DIRECTORIES="$root/work"
 ulimit -c 0
+ulimit -S -d "$(ulimit -H -d)"
 mkdir "$testdir/probe"
 cp tests/child_pipes.rs "$testdir/probe/main.rs"
 cp -R "work/crates/tokio-$version" "$testdir/stock"
@@ -37,7 +38,8 @@ path = "main.rs"
 path = "$1"
 features = ["rt", "io-util", "process", "time"]
 EOF
-    cargo run --offline --manifest-path "$testdir/probe/Cargo.toml"
+    cargo build --offline --manifest-path "$testdir/probe/Cargo.toml" || return 1
+    "$CARGO_TARGET_DIR/debug/check"
 }
 
 if test_library ../stock > "$testdir/control.log" 2>&1; then
