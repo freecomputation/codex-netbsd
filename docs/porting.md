@@ -18,7 +18,7 @@ as a build input.
 
 | Area | Change |
 | --- | --- |
-| Workspace | Exclude the V8 proof of concept and the separate code mode host and runtime. The CLI still builds the protocol crate. |
+| Workspace | Exclude the V8 proof of concept and the separate code mode host and runtime. The CLI still builds the client and protocol crates. |
 | Windows sandbox | Move the Microsoft MXC SDK dependency to the Windows target. |
 | Protobuf | Generate the protocol with the native `protoc` installed by pkgsrc. |
 | Network interfaces | Exclude the obsolete `IFF_NOTRAILERS` constant on NetBSD in the affected versions of `nix`. |
@@ -39,6 +39,48 @@ version, source or checksum differs from the original set. It checks that
 all four overrides resolve locally, then asks Cargo to resolve the NetBSD
 target with `--frozen`. Compilation also uses `--frozen`. This controls Cargo's
 network use. It does not confine arbitrary build scripts.
+
+## Tool selection
+
+In the [pinned CLI](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/core/src/tools/mod.rs#L82-L104),
+a model's `tool_mode` takes precedence over local feature defaults. A
+`code_mode_only` entry normally routes shell commands and edits through
+the JavaScript host. The [original build](https://github.com/freecomputation/codex-netbsd/actions/runs/52974552657)
+exercised a catalog entry without that requirement. Sign-in and startup
+could succeed while a different model had no usable shell tool. A
+[reproduction on NetBSD](https://github.com/freecomputation/codex-netbsd/actions/runs/53006326068)
+used the original executable and the same model entry for both checks.
+Switching the entry to direct tools restored shell execution in both
+`codex exec` and the interactive terminal.
+
+The NetBSD patch extends the existing direct tool fallback to a model's
+`code_mode_only` selection when the host is unavailable. It preserves
+the requested mode if a host is available, the user explicitly enables
+`features.code_mode_only`, or configuration forbids fallback. Shell
+execution and patch approvals still use the same handlers.
+
+The loopback tests use the pinned catalog entries for `gpt-5.5` and
+`gpt-6.3-astra` to cover both paths. They inspect tool declarations at
+the top level and in the `functions` namespace inside `additional_tools`.
+They require a real shell result, a random file value and an unattended
+edit refusal. Explicit Code Mode requirements must keep direct commands
+out of the advertised tool list. These tests make no requests to hosted
+models and establish no account access to either model.
+
+## Reference executables
+
+Both builds report `codex-cli 0.180.0`. These SHA-256 values identify
+the **executable** from each run. The ZIP, package and tar archive have
+separate checksums. A local build can differ with the toolchain.
+
+| NetBSD 11.1/amd64 build | SHA-256 of `codex` |
+| --- | --- |
+| [Original CLI](https://github.com/freecomputation/codex-netbsd/actions/runs/52974552657) | `27d62cde76345e6c3e98901fd858697810aee6e63b3f747b2a081c949ddb29e8` |
+| [Direct tool fallback](https://github.com/freecomputation/codex-netbsd/actions/runs/53005151014) | `9fb17da33769709f6928c5420c4c4e266dfdab8c0a10cb594e80144b9c69f3ab` |
+
+For a source build, run `cksum -q -a SHA256 work/target/release/codex`.
+For a package, check `/usr/pkg/bin/codex`. If you use a shortcut, check
+the executable it starts.
 
 ## Short-lived commands
 
@@ -106,6 +148,10 @@ The following checks have distinct purposes.
   logic, packaging inputs and simulated response protocol offline.
 * `sh tools/check-host.sh` compiles a Rust probe, runs it, and generates
   bindings from NetBSD headers.
+* `python3.13 tests/upgrade.py` copies the two affected files from a
+  clean preparation, reconstructs the original version and checks that
+  the offline update produces identical source files. It also exercises
+  a conflict and a repeat update.
 * `python3.13 tests/smoke.py` checks help, version, session acknowledgement,
   the signed-out state and the explicit error for an unsupported sandbox.
 * `python3.13 tests/roundtrip.py` uses a new home, a temporary workspace

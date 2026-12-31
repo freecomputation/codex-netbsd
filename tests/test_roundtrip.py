@@ -3,7 +3,7 @@
 
 import unittest
 
-from roundtrip import ANSWER, CALL, COMMAND, EDIT, Exchange
+from roundtrip import ANSWER, CALL, COMMAND, EDIT, HOST_MODEL, Exchange, RequiredHost, tool_names
 from terminal import TerminalExchange
 
 
@@ -25,6 +25,36 @@ class ExchangeTests(unittest.TestCase):
             ]})
             self.assertIn(ANSWER.encode(), final)
             self.assertEqual(fixture.calls, 3)
+
+    def test_responses_lite_declarations(self):
+        namespace = {"type": "namespace", "name": "functions",
+                     "tools": [{"name": "exec_command"}, {"name": "apply_patch"}]}
+        unrelated = {"type": "namespace", "name": "plugin", "tools": [{"name": "exec"}]}
+        request = {"model": HOST_MODEL, "input": [
+            {"type": "message", "tools": [{"name": "wait"}]},
+            {"type": "additional_tools", "tools": [unrelated, namespace]}]}
+        self.assertEqual(tool_names(request), {"exec_command", "apply_patch"})
+        self.assertIn(COMMAND.encode(), Exchange("nonce", HOST_MODEL).respond(request))
+
+    def test_host_model_needs_direct_tools_when_host_is_missing(self):
+        fixture = Exchange("nonce", HOST_MODEL)
+        for name in ["exec", "shell_command"]:
+            with self.assertRaisesRegex(ValueError, "unexpected model"):
+                fixture.respond({"model": "other", "tools": [{"name": name}]})
+        with self.assertRaisesRegex(ValueError, "without a local host"):
+            fixture.respond({"model": HOST_MODEL, "tools": [{"name": "exec"}]})
+        response = fixture.respond({"model": HOST_MODEL, "tools": [{"name": "exec_command"}]})
+        self.assertIn(COMMAND.encode(), response)
+
+    def test_required_host_rejects_direct_tools(self):
+        fixture = RequiredHost()
+        names = [{"name": "exec"}, {"name": "wait"}]
+        for invalid in [names[:1], names + [{"name": "shell_command"}],
+                        names + [{"name": "exec_command"}]]:
+            with self.assertRaisesRegex(ValueError, "requirement"):
+                fixture.respond({"model": HOST_MODEL, "tools": invalid})
+        fixture.respond({"model": HOST_MODEL, "tools": names})
+        self.assertTrue(fixture.received)
 
     def test_incomplete_edit_is_rejected(self):
         fixture = Exchange("nonce")
@@ -74,6 +104,20 @@ class TerminalTests(unittest.TestCase):
             fixture.respond(output)
         fixture.approved = True
         self.assertIn(fixture.answer.encode(), fixture.respond(output))
+
+    def test_shell_result_is_required_before_interactive_patch(self):
+        fixture = TerminalExchange(check_shell=True)
+        request = {"model": HOST_MODEL, "input": [fixture.prompt],
+                   "tools": [{"name": "shell_command"}, {"name": "apply_patch"}]}
+        call = fixture.respond(request)
+        self.assertIn(COMMAND.encode(), call)
+        self.assertNotIn(fixture.nonce.encode(), call)
+        result = {"type": "function_call_output", "call_id": CALL, "output": "wrong value"}
+        with self.assertRaisesRegex(ValueError, "native command result"):
+            fixture.respond({"input": [result]})
+        result["output"] = "core-limit=0 NetBSD 11.1 amd64 " + fixture.nonce
+        self.assertIn(b"apply_patch", fixture.respond({"input": [result]}))
+        self.assertEqual(fixture.shell.calls, 2)
 
     def test_background_request_cannot_produce_a_patch_or_proof(self):
         fixture = TerminalExchange()

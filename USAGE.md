@@ -67,6 +67,23 @@ A useful first prompt is “Run uname -srm, identify the build system, and
 report what you find without changing files.” Check command results and
 the working tree yourself. A prompt is not a security boundary.
 
+## Shell commands and Code Mode
+
+The NetBSD package omits `codex-code-mode-host`. If the selected model
+requests Code Mode and the host is missing, the CLI warns once and offers
+direct tools. This path uses the existing shell and approval checks.
+JavaScript cells still require a host.
+
+If you explicitly enabled `features.code_mode_only` or set
+`features.code_mode_host.disable_in_process_fallback = true`, the CLI
+honors that setting. An unavailable host can then prevent shell access.
+Check the settings with your administrator before changing a managed
+configuration.
+
+After updating, start a new session in a test checkout. Ask Codex to run
+`uname -srm` and check for a command result in the transcript. Successful
+sign-in alone does not verify shell access.
+
 ## File edits
 
 Review the proposed diff in the interactive UI. The default unattended

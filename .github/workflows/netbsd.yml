@@ -55,15 +55,17 @@ jobs:
           ssh netbsd "su - builder -c 'cd port &&
             export PATH=/usr/pkg/bin:/usr/pkg/sbin:/usr/bin:/usr/sbin:/bin:/sbin &&
             python3.13 tools/prepare.py work'"
+      - name: Compare an offline source update with the clean preparation
+        run: ssh netbsd "su - builder -c 'cd port && export PATH=/usr/pkg/bin:/usr/bin:/bin && python3.13 tests/upgrade.py'"
       - name: Compare stock and patched child pipe behavior
         run: ssh netbsd "su - builder -c 'cd port && sh tools/compare-pipes.sh'"
       - name: Build Codex with the native Rust toolchain
-        run: ssh netbsd "su - builder -c 'cd port && JOBS=3 sh tools/build.sh'"
+        run: ssh netbsd "su - builder -c 'cd port && JOBS=3 sh tools/build.sh --update'"
       - name: Test child pipes with the same Tokio library as the CLI
         run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tools/check-pipes.py'"
       - name: Check startup and unsupported sandbox behavior
         run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tests/smoke.py'"
-      - name: Verify 60 native commands and unattended patch refusals
+      - name: Verify native shell commands, Code Mode fallback and patch refusals
         run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tests/roundtrip.py --repeat 60'"
       - name: Collect the tested binary and verify the transfer
         run: |
@@ -88,7 +90,7 @@ jobs:
         run: |
           {
             printf '### [Standalone archive](%s)\n\n' "$ARTIFACT"
-            printf 'Native NetBSD 11.1/amd64 build. Verified child pipes and 60 command sessions.\n\n'
+            printf 'Native NetBSD 11.1/amd64 build. Verified child pipes, 60 command sessions and Code Mode fallback.\n\n'
             printf 'SHA-256 of the archive inside the artifact\n\n'
             sed 's/^/    /' out/SHA256
           } >> "$GITHUB_STEP_SUMMARY"

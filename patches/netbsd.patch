@@ -227,3 +227,42 @@ diff --git a/codex-rs/cli/Cargo.toml b/codex-rs/cli/Cargo.toml
  [target.'cfg(target_os = "linux")'.dependencies]
  codex-network-proxy = { workspace = true }
  uuid = { workspace = true, features = ["v4"] }
+diff --git a/codex-rs/core/src/tools/mod.rs b/codex-rs/core/src/tools/mod.rs
+--- a/codex-rs/core/src/tools/mod.rs
++++ b/codex-rs/core/src/tools/mod.rs
+@@ -92,11 +92,16 @@
+ }
+ 
+ pub(crate) fn effective_tool_mode(turn_context: &TurnContext, model_info: &ModelInfo) -> ToolMode {
+     let requested_tool_mode = requested_tool_mode(turn_context, model_info);
+-    if !turn_context.code_mode_available
+-        && requested_tool_mode == ToolMode::CodeMode
++    // Modified by codex-netbsd. The native CLI has no bundled V8 host.
++    // Keep explicit Code Mode Only settings and the no-fallback option.
++    let catalog_only = cfg!(target_os = "netbsd")
++        && model_info.tool_mode == Some(ToolMode::CodeModeOnly)
++        && !turn_context.config.features.enabled(Feature::CodeModeOnly);
++    if !turn_context.code_mode_available
++        && (requested_tool_mode == ToolMode::CodeMode || catalog_only)
+         && !turn_context.config.code_mode.disable_in_process_fallback
+     {
+         ToolMode::Direct
+     } else {
+         requested_tool_mode
+diff --git a/codex-rs/core/src/tools/code_mode/mod.rs b/codex-rs/core/src/tools/code_mode/mod.rs
+--- a/codex-rs/core/src/tools/code_mode/mod.rs
++++ b/codex-rs/core/src/tools/code_mode/mod.rs
+@@ -130,9 +130,13 @@
+         (!self
+             .unavailable_warning_emitted
+             .swap(true, Ordering::Relaxed))
+         .then(|| {
++            // Modified by codex-netbsd. The port does not package a V8 host.
++            if cfg!(target_os = "netbsd") {
++                return format!("Code Mode is unavailable because {error}. {behavior}.");
++            }
+             format!(
+                 "Code Mode is unavailable because {error}. {behavior}; enable `features.code_mode_host` and install `codex-code-mode-host`."
+             )
+         })
+     }

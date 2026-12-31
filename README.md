@@ -11,6 +11,9 @@ on a native NetBSD build. They built the CLI from source and launched
 an interactive session with `codex`. [Automated tests](#what-the-tests-establish)
 cover command execution, file edits and package installation.
 
+If a previous build reports a missing `codex-code-mode-host`, see
+[Update a source build](#update-a-source-build).
+
 > [!WARNING]
 > **NetBSD has no Codex command sandbox.** Commands can access the files and
 > network available to your account. Run as a regular user. We recommend
@@ -90,28 +93,57 @@ python3.13 tests/terminal.py
 See [Run a local build](USAGE.md#run-a-local-build) to start the CLI with
 `codex` and [sign in to ChatGPT](USAGE.md#start-a-session).
 
+## Update a source build
+
+In the original 0.180.0 build, signing in could succeed even when a model
+requested `code_mode_only` and had no usable shell commands. The update
+makes direct tools available when the host is missing. Run these commands
+from your Git checkout as the user who built the CLI.
+
+```sh
+git pull --ff-only && sh tools/build.sh --update &&
+    python3.13 tests/roundtrip.py
+```
+
+The update checks the existing patches before changing two Rust files.
+Cargo reuses your build directory and rebuilds affected crates. If the
+source pin or dependencies differ, use a fresh checkout. Start a new
+session with the rebuilt executable and your usual model. Your account
+and shell configuration stay in place. Both versions report
+`codex-cli 0.180.0`. See [reference checksums](docs/porting.md#reference-executables)
+to identify the two CI builds.
+
+To skip compilation, [install a new package or standalone archive](#install-from-github-actions).
+Pulling the repository alone leaves the installed executable unchanged.
+
 ## What the tests establish
 
-In the [0.180.0 test run](https://github.com/freecomputation/codex-netbsd/actions/runs/52974552657),
-CI built and tested the CLI in one NetBSD guest. In a second guest, it
-installed the package, checked the binary against the original, repeated
-the command test, drove the terminal UI and removed the package.
+The [NetBSD workflow](https://github.com/freecomputation/codex-netbsd/actions/workflows/netbsd.yml?query=branch%3Amain)
+builds and tests the CLI in one NetBSD guest. In a second guest it installs
+the package, checks that the binary matches, repeats the command tests,
+drives the terminal UI and removes the package.
 
 * A pipe test waits for a child to exit before reading its output. This
   checks a [NetBSD timing issue](docs/porting.md#short-lived-commands).
 * In 60 separate sessions, `codex exec` runs `uname -srm`, reads a random
   value and requests an edit without approval. The file must stay unchanged.
-* The interactive test opens Codex in `tmux`, checks the approval prompt,
-  approves one edit, verifies the file and the displayed reply, then exits
-  with `/quit`.
+* A separate session uses a model whose catalog entry requests Code Mode
+  only. With no host available, it must execute a native command and
+  refuse an unapproved edit. Two further checks require Code Mode
+  explicitly and verify that the direct shell stays hidden.
+* The terminal tests open Codex in `tmux` with both catalog entries.
+  They check the approval prompt, approve one edit, verify the file and
+  the displayed reply, then exit with `/quit`. The Code Mode case also
+  runs a shell command before asking for edit approval.
 
 CI uses a local server with scripted Responses API events and needs no
-account. The manual test confirmed sign-in and startup. A response from
-a hosted model remains unverified.
+account. The manual test confirmed sign-in and startup. A live shell
+command requested by a hosted model still needs confirmation.
 
-The build omits the optional V8 code mode runtime. The
-[porting notes](docs/porting.md) cover dependency checks, local packaging
-and updates.
+The port uses direct tools when the model requests Code Mode and the
+host is missing. It does not include `codex-code-mode-host` or its V8
+JavaScript runtime. See [tool selection](docs/porting.md#tool-selection)
+for the fallback rules and test coverage.
 
 ## License
 

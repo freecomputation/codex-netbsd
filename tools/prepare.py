@@ -184,13 +184,61 @@ def prepare(work):
     print("Verified offline dependency resolution.", flush=True)
 
 
+# Only the two Rust files in this source-only update can reuse the original
+# dependency tree. Any change to the source pin or dependencies needs a fresh kit.
+INITIAL_CLI_PATCH = "5f1e15dbb430eb5500b60195ffb3897bd4d816363b5add8d5872ebeb32238fbd"
+UPDATE_PATHS = {"codex-rs/core/src/tools/mod.rs", "codex-rs/core/src/tools/code_mode/mod.rs"}
+
+
+def update_prepared(work):
+    """Upgrade an existing 0.180.0 source tree without downloading dependencies."""
+    root = work / "upstream"
+    stamp = work / "netbsd.patch"
+    if not root.is_dir() or root.is_symlink() or not stamp.is_file():
+        raise ValueError("expected an existing prepared source tree")
+    for path in ("upstream.toml", "patches/tokio-netbsd.patch"):
+        if (ROOT / path).read_bytes() != (work / Path(path).name).read_bytes():
+            raise ValueError(f"{path} changed. Prepare a fresh tree.")
+    old = stamp.read_bytes()
+    new = (ROOT / "patches/netbsd.patch").read_bytes()
+    if old == new:
+        print("The prepared tree already has the current patch.")
+        return
+    if hashlib.sha256(old).hexdigest() != INITIAL_CLI_PATCH or not new.startswith(old):
+        raise ValueError("unrecognized patch revision. Prepare a fresh tree.")
+
+    # The prepared source has no .git directory. Never use its parent's index.
+    env = {"PATH": os.environ["PATH"], "GIT_CEILING_DIRECTORIES": str(work)}
+    delta = new[len(old):]
+    stats = run("git", "apply", "--numstat", "-", input=delta, cwd=root,
+                env=env, stdout=subprocess.PIPE).stdout
+    paths = [row.split(b"\t", 2)[2].decode() for row in stats.splitlines()]
+    if len(paths) != len(UPDATE_PATHS) or set(paths) != UPDATE_PATHS:
+        raise ValueError("unexpected source update. Prepare a fresh tree.")
+    run("git", "apply", "--check", "-", input=delta, cwd=root, env=env)
+    with tempfile.TemporaryDirectory(dir=work) as temp:
+        updated = Path(temp) / stamp.name
+        updated.write_bytes(new)
+        run("git", "apply", "-", input=delta, cwd=root, env=env)
+        updated.replace(stamp)
+    print("Updated the NetBSD tool selection code. Run sh tools/build.sh to rebuild.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path, help="new work directory")
+    parser.add_argument("--update", action="store_true",
+                        help="apply the source-only fix to the initial 0.180.0 tree offline")
+    parser.add_argument("destination", type=Path, help="work directory")
     args = parser.parse_args()
     if os.geteuid() == 0:
         parser.error("run as a regular user")
     dest = args.destination.resolve()
+    if args.update:
+        try:
+            update_prepared(dest)
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            parser.error(str(exc))
+        return
     if dest.exists():
         parser.error(f"{dest} already exists. Select a new directory.")
     os.environ["GIT_TERMINAL_PROMPT"] = "0"

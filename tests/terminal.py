@@ -11,14 +11,16 @@ import subprocess
 import tempfile
 import time
 
-from roundtrip import EDIT, EXE, edit_output, local_provider, request_edit, stream
+from roundtrip import (CALL, DIRECT_MODEL, EDIT, EXE, HOST_MODEL, Exchange, edit_output,
+                       local_provider, request_edit, stream, tool_names)
 
 
 class TerminalExchange:
-    def __init__(self):
+    def __init__(self, *, check_shell=False):
         self.answer = "terminal-" + secrets.token_hex(8)
         self.nonce = secrets.token_hex(8)
-        self.prompt = "Update challenge.txt and report the result."
+        self.shell = Exchange(self.nonce, HOST_MODEL) if check_shell else None
+        self.prompt = "Check the OS and update challenge.txt."
         self.approved = False
         self.error = None
         self.received = False
@@ -28,8 +30,14 @@ class TerminalExchange:
         items = request.get("input", [])
         edited = any(item.get("call_id") == EDIT and item.get("type") == "custom_tool_call_output"
                      for item in items if isinstance(item, dict))
+        if self.shell and self.shell.calls == 1 and any(
+            isinstance(item, dict) and item.get("type") == "function_call_output"
+            and item.get("call_id") == CALL for item in items
+        ):
+            # Check actual command output before asking for the interactive patch.
+            return self.shell.respond(request)
         # Auxiliary requests must never receive a tool call or the proof of a reply.
-        if not edited and (self.received or not request.get("tools")):
+        if not edited and (self.received or not tool_names(request)):
             self.background += 1
             if self.background > 4:
                 raise ValueError("unexpected number of background requests")
@@ -40,17 +48,21 @@ class TerminalExchange:
             if self.prompt not in json.dumps(items):
                 raise ValueError("missing initial terminal prompt")
             self.received = True
+            if self.shell:
+                return self.shell.respond(request)
             return request_edit(1, self.nonce)
+        if self.shell and self.shell.calls != 2:
+            raise ValueError("missing native shell result before the approved edit")
         result = edit_output(request)
         if not self.approved or "challenge.txt" not in result or "rejected" in result:
             raise ValueError(f"expected one approved edit: {result[:600]}")
-        return stream(2, {"type": "message", "id": "msg_terminal", "role": "assistant",
+        return stream(3 if self.shell else 2, {"type": "message", "id": "msg_terminal", "role": "assistant",
                           "content": [{"type": "output_text", "text": self.answer}]})
 
 
-def exercise(base):
-    fixture = TerminalExchange()
-    with local_provider(base, fixture) as (project, env):
+def exercise(base, *, model):
+    fixture = TerminalExchange(check_shell=model == HOST_MODEL)
+    with local_provider(base, fixture, model=model) as (project, env):
         env.update(TERM="xterm-256color", LANG="en_US.UTF-8")
         socket = base / "tmux.sock"
         status = base / "exit-code"
@@ -106,12 +118,15 @@ def exercise(base):
                 raise RuntimeError(f"terminal did not exit cleanly\n{pane[-1600:]}")
         finally:
             tmux("kill-server", check=False)
-    print("PASS  terminal startup, patch approval, file contents, rendered reply and /quit")
+    if fixture.shell:
+        print(f"PASS  {model} interactive native shell, core limit and random file read")
+    print(f"PASS  {model} terminal startup, patch approval, file contents, rendered reply and /quit")
 
 
 if __name__ == "__main__":
     if os.uname().sysname != "NetBSD" or os.geteuid() == 0:
         raise SystemExit("Use a disposable NetBSD guest as a regular user.")
     # Release binaries require a CODEX_HOME outside the system temp directory.
-    with tempfile.TemporaryDirectory(prefix=".codex-test-", dir=Path.home()) as directory:
-        exercise(Path(directory).resolve())
+    for model in (DIRECT_MODEL, HOST_MODEL):
+        with tempfile.TemporaryDirectory(prefix=".codex-test-", dir=Path.home()) as directory:
+            exercise(Path(directory).resolve(), model=model)
