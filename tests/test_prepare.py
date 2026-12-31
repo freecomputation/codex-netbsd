@@ -35,7 +35,7 @@ class ResolutionTests(unittest.TestCase):
 
     def test_v8_dependency(self):
         with self.assertRaisesRegex(ValueError, "V8"):
-            prepare.verify_resolution(self.before, self.local + [{"name": "v8"}])
+            prepare.verify_resolution(self.before, self.local + [{"name": "v8", "version": "152.2.0"}])
 
 
 class PatchTests(unittest.TestCase):

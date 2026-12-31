@@ -13,11 +13,12 @@ for tool in git rustc cargo clang clang++ cmake gmake pkg-config bindgen protoc 
 done
 test -r /usr/pkg/lib/libclang.so || fail "Missing /usr/pkg/lib/libclang.so"
 uname -srm
-rustc -vV
+compiler=$(rustc -vV)
+printf '%s\n' "$compiler"
 cargo --version
 protoc --version
 python3.13 -V
-rustc -vV | grep -qx 'host: x86_64-unknown-netbsd' || fail "Expected the native NetBSD Rust compiler."
+printf '%s\n' "$compiler" | grep -x 'host: x86_64-unknown-netbsd' >/dev/null || fail "Expected the native NetBSD Rust compiler."
 rustc --version | awk -F '[ .]' '$2 == 1 && $3 >= 95 {ok=1} END {exit !ok}' ||
     fail "Rust 1.95 or newer is required for this build."
 tmp=$(mktemp -d "${TMPDIR:-/var/tmp}/codex-probe.XXXXXXXX")
