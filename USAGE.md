@@ -76,7 +76,7 @@ The standalone archive includes them next to the executable.
 | `libraries.txt`, `imports.txt` | Dynamic linker report and imported symbols from the final executable |
 | `packages.txt` | Packages installed on the build guest |
 | `dependencies.json` | Compiled Rust crates and the license files collected from their source directories |
-| `Cargo.lock`, `netbsd.patch` | Resolved build dependencies and changes to the CLI source |
+| `Cargo.lock`, `netbsd.patch`, `tokio-netbsd.patch` | Resolved dependencies, CLI patch and child process fix |
 
 The automated checks use a local test server. Live sign-in and hosted model
 access depend on your account and have not been verified by CI.

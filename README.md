@@ -60,15 +60,17 @@ cd codex-netbsd
 sh tools/check-host.sh
 python3.13 tools/prepare.py work
 sh tools/build.sh
+python3.13 tools/check-pipes.py
 python3.13 tests/smoke.py
 python3.13 tests/roundtrip.py
 python3.13 tests/terminal.py
 ```
 
 Preparation needs network access and a new `work` directory. It checks
-the [source pin](upstream.toml), applies the [port patch](patches/netbsd.patch)
-and vendors dependencies without editing the user's Cargo registry. The
-build uses Cargo in frozen mode and writes `work/target/release/codex`.
+the [source pin](upstream.toml), applies the [CLI](patches/netbsd.patch)
+and [Tokio](patches/tokio-netbsd.patch) patches and vendors dependencies
+without editing the user's Cargo registry. The build uses Cargo in
+frozen mode and writes `work/target/release/codex`.
 Set `JOBS=1` to reduce peak memory use.
 
 ## What the tests establish
@@ -77,8 +79,10 @@ CI builds and exercises the CLI in one NetBSD guest. In a second guest,
 CI installs the package, checks that the binary matches, repeats the
 command test, drives the terminal UI and removes the package.
 
-* `codex exec` runs `uname -srm`, reads a random value from a temporary
-  project and rejects an unattended patch. The file must stay unchanged.
+* A pipe test waits for a child to exit before reading its output. This
+  checks a [NetBSD timing issue](docs/porting.md#short-lived-commands).
+* In 60 separate sessions, `codex exec` runs `uname -srm`, reads a random
+  value and requests an edit without approval. The file must stay unchanged.
 * The interactive test opens Codex in `tmux`, checks the approval prompt,
   approves one edit, verifies the file and the displayed reply, then exits
   with `/quit`.

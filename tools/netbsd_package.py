@@ -52,9 +52,10 @@ def validate(tree):
     build = json.loads((tree / "build.json").read_text())
     if build["upstream"] != PIN or build["system"] != "NetBSD 11.1 amd64":
         raise ValueError("the build does not match this port or platform")
-    if (tree / "netbsd.patch").read_bytes() != (ROOT / "patches/netbsd.patch").read_bytes():
-        raise ValueError("the port patch differs from the build")
-    for item in ("codex", "netbsd.patch", "Cargo.lock"):
+    for source in ("upstream.toml", "patches/netbsd.patch", "patches/tokio-netbsd.patch"):
+        if (tree / Path(source).name).read_bytes() != (ROOT / source).read_bytes():
+            raise ValueError(f"{source} differs from the build")
+    for item in ("codex", "netbsd.patch", "tokio-netbsd.patch", "Cargo.lock", "upstream.toml"):
         with (tree / item).open("rb") as data:
             if hashlib.file_digest(data, "sha256").hexdigest() != build["sha256"][item]:
                 raise ValueError(f"digest mismatch for {item}")

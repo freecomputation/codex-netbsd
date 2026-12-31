@@ -81,7 +81,8 @@ def main(revision):
     if not (ROOT / "NOTICE").read_bytes().startswith((SOURCE / "NOTICE").read_bytes()):
         raise RuntimeError("port NOTICE must retain upstream notices")
     for source, copy in [(ROOT / "upstream.toml", WORK / "upstream.toml"),
-                         (ROOT / "patches/netbsd.patch", WORK / "netbsd.patch")]:
+                         (ROOT / "patches/netbsd.patch", WORK / "netbsd.patch"),
+                         (ROOT / "patches/tokio-netbsd.patch", WORK / "tokio-netbsd.patch")]:
         if source.read_bytes() != copy.read_bytes():
             raise RuntimeError(f"{source.name} changed after preparing sources")
     name = f"codex-{PIN['version']}-netbsd-11.1-amd64"
@@ -94,7 +95,8 @@ def main(revision):
         shutil.copyfile(WORK / "target/release/codex", exe)
         exe.chmod(0o755)
         for path in [SOURCE / "LICENSE", ROOT / "NOTICE", ROOT / "upstream.toml",
-                     ROOT / "patches/netbsd.patch", WORKSPACE / "Cargo.lock",
+                     ROOT / "patches/netbsd.patch", ROOT / "patches/tokio-netbsd.patch",
+                     WORKSPACE / "Cargo.lock",
                      ROOT / "USAGE.md"]:
             shutil.copyfile(path, tree / path.name)
         notices(tree)
@@ -106,7 +108,9 @@ def main(revision):
             "source": f"https://github.com/freecomputation/codex-netbsd/tree/{revision}",
             "rustc": capture("rustc", "-vV"), "cargo": capture("cargo", "-V"),
             "protoc": capture("protoc", "--version"), "cli": capture(exe, "--version"),
-            "sha256": {p.name: digest(p) for p in [exe, tree / "Cargo.lock", tree / "netbsd.patch"]},
+            "sha256": {item: digest(tree / item) for item in (
+                "codex", "Cargo.lock", "netbsd.patch", "tokio-netbsd.patch", "upstream.toml"
+            )},
         }
         if build["cli"] != "codex-cli " + PIN["version"]:
             raise RuntimeError(f"unexpected executable version: {build['cli']}")

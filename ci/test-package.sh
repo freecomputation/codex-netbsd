@@ -32,6 +32,7 @@ test -s /usr/pkg/share/doc/codex-netbsd/LICENSE
 test -s /usr/pkg/share/doc/codex-netbsd/USAGE.md
 test -s /usr/pkg/share/doc/codex-netbsd/imports.txt
 test -s /usr/pkg/share/doc/codex-netbsd/dependencies.json
+test -s /usr/pkg/share/doc/codex-netbsd/tokio-netbsd.patch
 [ "$(stat -f '%u:%g:%Sp' /usr/pkg/bin/codex)" = "0:0:-rwxr-xr-x" ]
 cmp /usr/pkg/bin/codex "$dir"/codex-*-netbsd-11.1-amd64/codex
 

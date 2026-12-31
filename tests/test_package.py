@@ -16,8 +16,9 @@ class InputTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.tree = Path(scratch.name)
-        content = {"codex": b"test input", "Cargo.lock": b"version = 4\n",
-                   "netbsd.patch": (package.ROOT / "patches/netbsd.patch").read_bytes()}
+        content = {"codex": b"test input", "Cargo.lock": b"version = 4\n"}
+        for source in ("upstream.toml", "patches/netbsd.patch", "patches/tokio-netbsd.patch"):
+            content[Path(source).name] = (package.ROOT / source).read_bytes()
         hashes = {}
         for name, data in content.items():
             (self.tree / name).write_bytes(data)
@@ -32,6 +33,14 @@ class InputTests(unittest.TestCase):
     def test_reject_changed_binary(self):
         (self.tree / "codex").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            package.validate(self.tree)
+
+    def test_reject_different_pipe_patch_even_with_updated_digest(self):
+        changed = b"unexpected"
+        (self.tree / "tokio-netbsd.patch").write_bytes(changed)
+        self.build["sha256"]["tokio-netbsd.patch"] = hashlib.sha256(changed).hexdigest()
+        self.metadata.write_text(json.dumps(self.build))
+        with self.assertRaisesRegex(ValueError, "tokio-netbsd.patch differs"):
             package.validate(self.tree)
 
     def test_reject_different_target(self):

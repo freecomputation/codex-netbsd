@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check command execution and unattended patch refusal with a loopback provider."""
 
+import argparse
 from contextlib import contextmanager
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -187,12 +188,22 @@ def exercise(base):
         raise RuntimeError("missing final message or turn completion")
     if (project / "challenge.txt").read_bytes() != f"{nonce}\n".encode():
         raise RuntimeError("an unapproved edit changed the test file")
-    print("PASS  local provider, native command, core limit, file read, patch refusal and reply")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repeat", type=int, default=1, help="independent sessions to test")
+    args = parser.parse_args()
+    if args.repeat < 1:
+        parser.error("--repeat must be positive")
     if os.uname().sysname != "NetBSD" or os.geteuid() == 0:
         raise SystemExit("Use a disposable NetBSD guest as a regular user.")
     # Release binaries require a CODEX_HOME outside the system temp directory.
-    with tempfile.TemporaryDirectory(prefix=".codex-test-", dir=Path.home()) as directory:
-        exercise(Path(directory))
+    for attempt in range(1, args.repeat + 1):
+        with tempfile.TemporaryDirectory(prefix=".codex-test-", dir=Path.home()) as directory:
+            try:
+                exercise(Path(directory))
+            except Exception as exc:
+                exc.add_note(f"session {attempt} of {args.repeat}")
+                raise
+    print(f"PASS  {args.repeat} session(s): native command, core limit, read, patch refusal, reply")
