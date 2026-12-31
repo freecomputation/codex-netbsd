@@ -36,12 +36,23 @@ install_set() {
 [ -e /usr/X11R7/lib/libX11.so.7 ] || install_set xbase
 [ -e /usr/X11R7/include/X11/Xlib.h ] || install_set xcomp
 
-export PKG_PATH=https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/x86_64/11.1/All
-command -v pkgin >/dev/null || pkg_add pkgin
+# NetBSD 11.1 shares the 11.0 package ABI. Use the quarterly directory
+# directly because pkg_add can fail to resolve the 11.1 redirect.
+export PKG_PATH=https://cdn.NetBSD.org/pub/pkgsrc/packages/NetBSD/x86_64/11.0_2026Q3/All
+if ! command -v pkgin >/dev/null; then
+    ftp -o summary.gz "$PKG_PATH/pkg_summary.gz"
+    pkgin_version=$(gzip -dc summary.gz | awk -F= '/^PKGNAME=pkgin-[0-9]/ { print $2 }' | sort | tail -n 1)
+    case "$pkgin_version" in pkgin-[0-9]*) ;; *) echo "pkgin is missing" >&2; exit 1;; esac
+    ftp -o pkgin.tgz "$PKG_PATH/$pkgin_version.tgz"
+    pkg_add ./pkgin.tgz
+fi
 printf '%s\n' "$PKG_PATH" > /usr/pkg/etc/pkgin/repositories.conf
 pkgin -y update
 pkgin -y install rust clang cmake gmake pkgconf rust-bindgen protobuf \
-    git-base python313 perl bash ripgrep
+    git-base python313 perl bash ripgrep || {
+    tail -n 80 /var/db/pkgin/pkg_install-err.log >&2 || true
+    exit 1
+}
 
 # Keep workspace ownership and build-time code execution out of the root account.
 useradd -m -s /bin/sh builder

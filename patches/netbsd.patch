@@ -1,0 +1,194 @@
+diff --git a/codex-rs/Cargo.toml b/codex-rs/Cargo.toml
+--- a/codex-rs/Cargo.toml
++++ b/codex-rs/Cargo.toml
+@@ -1,3 +1,4 @@
++# Modified by codex-netbsd for the native NetBSD CLI build.
+ [workspace]
+ members = [
+     "aws-auth",
+@@ -28,9 +29,7 @@
+     "install-context",
+     "codex-backend-openapi-models",
+     "code-mode",
+-    "code-mode-host",
+     "code-mode-protocol",
+-    "code-mode-runtime",
+     "plugin-host",
+     "codex-home",
+     "cloud-config",
+@@ -120,7 +119,6 @@
+     "tui",
+     "user-verification",
+     "tools",
+-    "v8-poc",
+     "websocket-auth",
+     "websocket-client",
+     "windows-sandbox-rs/tests/support",
+@@ -213,7 +211,6 @@
+ codex-cloud-tasks-mock-client = { path = "cloud-tasks-mock-client" }
+ codex-code-mode = { path = "code-mode" }
+ codex-code-mode-protocol = { path = "code-mode-protocol" }
+-codex-code-mode-runtime = { path = "code-mode-runtime" }
+ codex-plugin-host = { path = "plugin-host" }
+ codex-home = { path = "codex-home" }
+ codex-http-client = { path = "http-client" }
+@@ -340,7 +337,6 @@
+ codex-utils-string = { path = "utils/string" }
+ codex-utils-template = { path = "utils/template" }
+ codex-user-verification = { path = "user-verification" }
+-codex-v8-poc = { path = "v8-poc" }
+ codex-workload-identity = { path = "workload-identity" }
+ codex-windows-sandbox = { path = "windows-sandbox-rs" }
+ codex-windows-sandbox-test-support = { path = "windows-sandbox-rs/tests/support" }
+@@ -569,7 +565,6 @@
+ url = "2"
+ urlencoding = "2.1"
+ uuid = "1"
+-v8 = "=152.2.0"
+ vt100 = "0.16.2"
+ vtparse = "0.6.2"
+ walkdir = "2.5.0"
+@@ -644,7 +639,6 @@
+ ignored = [
+     "icu_provider",
+     "openssl-sys",
+-    "codex-v8-poc",
+ ]
+ 
+ [profile.dev]
+@@ -681,6 +675,10 @@
+ opt-level = 0
+ 
+ [patch.crates-io]
++# These private copies come from the upstream lockfile and live outside the workspace.
++nix_028 = { package = "nix", path = "../../crates/nix-0.28.0" }
++nix_029 = { package = "nix", path = "../../crates/nix-0.29.0" }
++nix_030 = { package = "nix", path = "../../crates/nix-0.30.1" }
+ # Uncomment to debug local changes.
+ # ratatui = { path = "../../ratatui" }
+ crossterm = { git = "https://github.com/openai-oss-forks/crossterm", rev = "ed1cdab335221515706178d68495bba2aed1924f" }
+@@ -690,7 +688,6 @@
+ sqlx-sqlite = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c" }
+ tokio-tungstenite = { git = "https://github.com/openai-oss-forks/tokio-tungstenite", rev = "7447c427513cfe685f236e1ac0513c4ea3dd9c0b" }
+ tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "bc589d684755a8c02da0fc7e58d0861cbfc306f1" }
+-v8 = { git = "https://github.com/openai-oss-forks/rusty_v8.git", rev = "90a65f887a0c0f048f3784afbcb320b373c8a2e0" }
+ 
+ # Uncomment to debug local changes.
+ # rmcp = { path = "../../rust-sdk/crates/rmcp" }
+diff --git a/codex-rs/mxc-sandbox/Cargo.toml b/codex-rs/mxc-sandbox/Cargo.toml
+--- a/codex-rs/mxc-sandbox/Cargo.toml
++++ b/codex-rs/mxc-sandbox/Cargo.toml
+@@ -21,12 +21,13 @@
+ codex-utils-absolute-path = { workspace = true }
+ codex-utils-path-uri = { workspace = true }
+ codex-windows-sandbox = { workspace = true }
+-mxc-sdk = { workspace = true }
+ serde = { workspace = true, features = ["derive"] }
+ serde_json = { workspace = true }
+ thiserror = { workspace = true }
+ 
+-[target.'cfg(windows)'.dependencies]
++# Modified by codex-netbsd. The SDK is only used by the Windows implementation.
++[target.'cfg(windows)'.dependencies]
++mxc-sdk = { workspace = true }
+ flatbuffers = { workspace = true }
+ # 1.2.4 imports OneCore_apiset, which the GNU Windows toolchain does not ship.
+ tracelogging = "=1.2.3"
+diff --git a/codex-rs/code-mode-protocol/Cargo.toml b/codex-rs/code-mode-protocol/Cargo.toml
+--- a/codex-rs/code-mode-protocol/Cargo.toml
++++ b/codex-rs/code-mode-protocol/Cargo.toml
+@@ -24,7 +24,7 @@
+ 
+ [build-dependencies]
+ glob = { workspace = true }
+-protoc-bin-vendored = "3.2.0"
++# Modified by codex-netbsd to use the host protobuf compiler.
+ tonic-prost-build = { version = "=0.14.3", default-features = false, features = ["transport"] }
+ 
+ # Cargo-shear cannot inspect the prost and tonic-prost references in generated gRPC bindings.
+diff --git a/codex-rs/code-mode-protocol/build.rs b/codex-rs/code-mode-protocol/build.rs
+--- a/codex-rs/code-mode-protocol/build.rs
++++ b/codex-rs/code-mode-protocol/build.rs
+@@ -5,7 +5,9 @@
+     println!("cargo:rerun-if-changed=src/grpc");
+ 
+     let mut config = tonic_prost_build::Config::new();
+-    config.protoc_executable(protoc_bin_vendored::protoc_bin_path()?);
++    // Modified by codex-netbsd. pkgsrc supplies a native protoc.
++    println!("cargo:rerun-if-env-changed=PROTOC");
++    config.protoc_executable(std::env::var_os("PROTOC").unwrap_or_else(|| "protoc".into()));
+     let proto_files = glob::glob("src/grpc/*.proto")?.collect::<Result<Vec<_>, _>>()?;
+ 
+     tonic_prost_build::configure()
+diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
+--- a/codex-rs/cli/src/main.rs
++++ b/codex-rs/cli/src/main.rs
+@@ -1,3 +1,6 @@
++// Modified by codex-netbsd for the native CLI and its startup warning.
++#![cfg_attr(target_os = "netbsd", recursion_limit = "256")]
++
+ use clap::Args;
+ use clap::CommandFactory;
+ use clap::Parser;
+@@ -110,7 +113,7 @@
+ use codex_protocol::user_input::UserInput;
+ use codex_terminal_detection::TerminalName;
+ 
+-/// Codex CLI
++/// Codex CLI (independent NetBSD build, no native command sandbox)
+ ///
+ /// If no subcommand is specified, options will be forwarded to the interactive CLI.
+ #[derive(Debug, Parser)]
+@@ -1069,6 +1072,24 @@
+         subcommand,
+     } = config_override_args::try_parse_from(std::env::args_os())
+         .unwrap_or_else(|error| error.exit());
++    // Permission profiles cannot provide kernel isolation on this target.
++    // Gate ordinary CLI entry after clap has handled --help and --version.
++    #[cfg(target_os = "netbsd")]
++    {
++        // SAFETY: getuid and geteuid take no arguments and have no preconditions.
++        if unsafe { libc::getuid() == 0 || libc::geteuid() == 0 } {
++            anyhow::bail!("The NetBSD port refuses to run a session as root.");
++        }
++        if std::env::var_os("CODEX_NETBSD_ACK_NO_SANDBOX").as_deref()
++            != Some(std::ffi::OsStr::new("1"))
++        {
++            anyhow::bail!(
++                "NetBSD has no Codex command sandbox. Use an isolated guest and set \
++                 CODEX_NETBSD_ACK_NO_SANDBOX=1 for this invocation."
++            );
++        }
++        eprintln!("NetBSD port: commands have the permissions of your account.");
++    }
+     // Retain the launch target through TUI exit, even if a launcher changes selection.
+     let daemon_cli_executable = arg0_paths
+         .codex_self_exe
+diff --git a/codex-rs/core/src/config/mod.rs b/codex-rs/core/src/config/mod.rs
+--- a/codex-rs/core/src/config/mod.rs
++++ b/codex-rs/core/src/config/mod.rs
+@@ -4331,7 +4331,10 @@
+         let compact_prompt = compact_prompt.or(file_compact_prompt);
+         let review_model = override_review_model.or(cfg.review_model);
+ 
+-        let check_for_update_on_startup = cfg.check_for_update_on_startup.unwrap_or(true);
++        // Modified by codex-netbsd. This port updates from source.
++        let check_for_update_on_startup = cfg
++            .check_for_update_on_startup
++            .unwrap_or(!cfg!(target_os = "netbsd"));
+         let model_catalog = load_model_catalog(cfg.model_catalog_json.clone())?;
+ 
+         let log_dir = cfg
+diff --git a/codex-rs/features/src/lib.rs b/codex-rs/features/src/lib.rs
+--- a/codex-rs/features/src/lib.rs
++++ b/codex-rs/features/src/lib.rs
+@@ -1141,7 +1141,8 @@
+         id: Feature::DaemonAutoStart,
+         key: "daemon_auto_start",
+         stage: Stage::Stable,
+-        default_enabled: true,
++        // Modified by codex-netbsd. There is no launchd or systemd on NetBSD.
++        default_enabled: !cfg!(target_os = "netbsd"),
+     },
+     FeatureSpec {
+         id: Feature::TuiWorkspace,
