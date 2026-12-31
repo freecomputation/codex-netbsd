@@ -40,7 +40,7 @@ diff --git a/codex-rs/Cargo.toml b/codex-rs/Cargo.toml
  vt100 = "0.16.2"
  vtparse = "0.6.2"
  walkdir = "2.5.0"
-@@ -705,12 +701,15 @@
+@@ -705,12 +701,16 @@
  opt-level = 0
  
  [patch.crates-io]
@@ -48,6 +48,7 @@ diff --git a/codex-rs/Cargo.toml b/codex-rs/Cargo.toml
 +nix_028 = { package = "nix", path = "../../crates/nix-0.28.0" }
 +nix_029 = { package = "nix", path = "../../crates/nix-0.29.0" }
 +nix_030 = { package = "nix", path = "../../crates/nix-0.30.1" }
++tokio = { path = "../../crates/tokio-1.52.3" }
  # Uncomment to debug local changes.
  # ratatui = { path = "../../ratatui" }
  crossterm = { git = "https://github.com/openai-oss-forks/crossterm", rev = "dba8a0c326f197ff20ad2653cbecd736eb8374d0" }

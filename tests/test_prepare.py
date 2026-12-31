@@ -3,6 +3,7 @@
 
 import hashlib
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,6 +19,7 @@ class ResolutionTests(unittest.TestCase):
                                     "version": "1"}]
         self.local = [{"name": "nix", "version": v}
                       for v in prepare.PIN["nix"]["versions"]]
+        self.local.append({"name": "tokio", "version": prepare.PIN["tokio"]["version"]})
 
     def test_workspace_changes_and_removals(self):
         prepare.verify_resolution(self.before, [self.remote, *self.local])
@@ -33,6 +35,10 @@ class ResolutionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing local override"):
             prepare.verify_resolution(self.before, self.local[1:])
 
+    def test_tokio_must_come_from_the_private_copy(self):
+        with self.assertRaisesRegex(ValueError, "missing local override for tokio"):
+            prepare.verify_resolution(self.before, self.local[:-1])
+
     def test_v8_dependency(self):
         with self.assertRaisesRegex(ValueError, "V8"):
             dep = {"name": "v8", "version": "152.2.0"}
@@ -40,6 +46,19 @@ class ResolutionTests(unittest.TestCase):
 
 
 class PatchTests(unittest.TestCase):
+    def test_port_patch_is_a_complete_unified_diff(self):
+        patch_file = prepare.ROOT / "patches/netbsd.patch"
+        summary = subprocess.check_output(
+            ["git", "apply", "--numstat", patch_file], cwd=prepare.ROOT, text=True
+        )
+        self.assertIn("codex-rs/cli/src/main.rs", summary)
+        self.assertIn("codex-rs/process-hardening/src/lib.rs", summary)
+        tokio = prepare.ROOT / "patches/tokio-netbsd.patch"
+        summary = subprocess.check_output(
+            ["git", "apply", "--numstat", tokio], cwd=prepare.ROOT, text=True
+        )
+        self.assertIn("src/process/unix/mod.rs", summary)
+
     def test_only_one_flag_is_guarded(self):
         key = "        IFF_NOTRAILERS as IflagsType;"
         body = "prefix\n" + key + "\nsuffix"

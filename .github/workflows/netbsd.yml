@@ -13,10 +13,10 @@ on:
       - 'upstream.toml'
       - 'USAGE.md'
       - 'NOTICE'
+      - '.gitattributes'
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: codex-native-${{ github.ref }}
@@ -24,38 +24,20 @@ concurrency:
 
 jobs:
   native:
-    name: Check the launch test fixture
-    runs-on: ubuntu-24.04
-    timeout-minutes: 330
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Run offline unit tests and check script syntax
-        run: |
-          python3 -m compileall -q tools tests
-          python3 -m unittest discover -s tests -v
-          for file in tools/*.sh ci/*.sh; do sh -n "$file"; done
-
-  package:
-    name: Exercise repeated command launches
-    needs: native
+    name: Compare child pipe handling on NetBSD
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: codex-netbsd-11.1-amd64
-          path: bundle
-          github-token: ${{ github.token }}
-          run-id: 52948412025
-      - name: Verify the archive before transfer
-        working-directory: bundle
-        run: sha256sum -c SHA256
-      - name: Run repeated commands on a four-CPU NetBSD guest
+      - name: Run offline unit tests and check script syntax
+        run: |
+          export PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache"
+          python3 -m compileall -q tools tests
+          python3 -m unittest discover -s tests -v
+          for file in tools/*.sh ci/*.sh; do sh -n "$file"; done
+      - name: Provision the NetBSD guest and verify the native compiler
         uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
         with:
           release: '11.1'
@@ -66,5 +48,12 @@ jobs:
           copyback: false
           run: |
             set -eu
-            sh ci/provision.sh --disposable-guest runtime
+            sh ci/provision.sh --disposable-guest build
             sh ci/guest.sh
+      - name: Verify the pinned release and vendor dependencies on NetBSD
+        run: |
+          ssh netbsd "su - builder -c 'cd port &&
+            export PATH=/usr/pkg/bin:/usr/pkg/sbin:/usr/bin:/usr/sbin:/bin:/sbin &&
+            python3.13 tools/prepare.py work'"
+      - name: Exercise identical tests with the original and patched Tokio
+        run: ssh netbsd "su - builder -c 'cd port && sh tools/compare-pipes.sh'"
