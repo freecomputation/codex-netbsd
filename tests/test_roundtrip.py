@@ -15,7 +15,7 @@ class ExchangeTests(unittest.TestCase):
             self.assertIn(COMMAND.encode(), request)
             response = fixture.respond({"input": [
                 {"type": "function_call_output", "call_id": CALL,
-                 "output": "NetBSD 11.1 amd64\nnonce"},
+                 "output": "core-limit=0 NetBSD 11.1 amd64\nnonce"},
             ]})
             self.assertIn(b"apply_patch", response)
             self.assertIn(b"+verified nonce", response)
@@ -30,7 +30,8 @@ class ExchangeTests(unittest.TestCase):
         fixture = Exchange("nonce")
         fixture.respond({"tools": [{"name": "exec_command"}]})
         fixture.respond({"input": [
-            {"type": "function_call_output", "call_id": CALL, "output": "NetBSD 11.1 amd64 nonce"},
+            {"type": "function_call_output", "call_id": CALL,
+             "output": "core-limit=0 NetBSD 11.1 amd64 nonce"},
         ]})
         with self.assertRaisesRegex(ValueError, "file edit"):
             fixture.respond({"input": []})
@@ -40,12 +41,14 @@ class ExchangeTests(unittest.TestCase):
             ]})
         self.assertEqual(fixture.calls, 2)
         final = fixture.respond({"input": [
-            {"type": "custom_tool_call_output", "call_id": EDIT, "output": "approval request failed"},
+            {"type": "custom_tool_call_output", "call_id": EDIT,
+             "output": "approval request failed"},
         ]})
         self.assertIn(ANSWER.encode(), final)
 
-    def test_reject_wrong_system_or_stale_file(self):
-        for output in ("Linux x86_64 nonce", "NetBSD 11.1 amd64 old"):
+    def test_reject_wrong_system_limit_or_stale_file(self):
+        for output in ("core-limit=0 Linux x86_64 nonce", "core-limit=0 NetBSD 11.1 amd64 old",
+                       "core-limit=unlimited NetBSD 11.1 amd64 nonce"):
             fixture = Exchange("nonce")
             fixture.respond({"tools": [{"name": "exec_command"}]})
             with self.assertRaisesRegex(ValueError, "unexpected native command result"):
@@ -58,7 +61,8 @@ class ExchangeTests(unittest.TestCase):
 class TerminalTests(unittest.TestCase):
     def test_ui_must_approve_an_edit_before_the_reply(self):
         fixture = TerminalExchange()
-        call = fixture.respond({"input": [fixture.prompt], "tools": [{"name": "apply_patch"}]})
+        request = {"input": [fixture.prompt], "tools": [{"name": "apply_patch"}]}
+        call = fixture.respond(request)
         self.assertIn(fixture.nonce.encode(), call)
         other = fixture.respond({"input": [{"type": "message"}], "tools": [{"name": "extra"}]})
         self.assertNotIn(fixture.answer.encode(), other)

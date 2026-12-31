@@ -77,6 +77,20 @@ def patch_flags(source):
     ))
 
 
+def declare_nix_aliases(source):
+    """Tell modern rustc about the cfg names emitted by cfg_aliases 0.1."""
+    aliases = ("apple_targets", "bsd", "freebsdlike", "linux_android", "netbsdlike", "solarish")
+    start = "fn main() {\n    cfg_aliases! {"
+    if source.count(start) != 1 or any(source.count(f"        {a}: {{") != 1 for a in aliases):
+        raise ValueError("unexpected nix 0.28 cfg aliases")
+    declarations = "".join(
+        f'    println!("cargo:rustc-check-cfg=cfg({a})");\n' for a in aliases
+    )
+    return source.replace(start, "fn main() {\n"
+                          "    // Modified by codex-netbsd to declare existing cfg aliases.\n"
+                          + declarations + "    cfg_aliases! {")
+
+
 def prepare_nix(crates, packages):
     crates.mkdir()
     for version in PIN["nix"]["versions"]:
@@ -96,6 +110,9 @@ def prepare_nix(crates, packages):
         archive.unlink()
         flags = crates / name / "src/net/if_.rs"
         flags.write_text(patch_flags(flags.read_text()))
+        if version == "0.28.0":
+            build = crates / name / "build.rs"
+            build.write_text(declare_nix_aliases(build.read_text()))
         print(f"Verified and patched {name}", flush=True)
 
 

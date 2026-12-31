@@ -33,8 +33,6 @@ class TerminalExchange:
             self.background += 1
             if self.background > 4:
                 raise ValueError("unexpected number of background requests")
-            print("Auxiliary request", self.background, "tools", len(request.get("tools", [])),
-                  "items", [item.get("type") for item in items if isinstance(item, dict)], flush=True)
             return stream(10 + self.background, {"type": "message", "id": "msg_background",
                           "role": "assistant", "content": [{"type": "output_text",
                           "text": "NetBSD test session"}]})

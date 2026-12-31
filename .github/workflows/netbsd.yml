@@ -13,10 +13,10 @@ on:
       - 'upstream.toml'
       - 'USAGE.md'
       - 'NOTICE'
+      - '.gitattributes'
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: codex-native-${{ github.ref }}
@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   native:
-    name: Check packaging and test scripts
+    name: Build and test the CLI
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
@@ -33,9 +33,61 @@ jobs:
           persist-credentials: false
       - name: Run offline unit tests and check script syntax
         run: |
+          export PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache"
           python3 -m compileall -q tools tests
           python3 -m unittest discover -s tests -v
           for file in tools/*.sh ci/*.sh; do sh -n "$file"; done
+      - name: Provision the NetBSD guest and verify the native compiler
+        uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
+        with:
+          release: '11.1'
+          arch: x86_64
+          cpu: '4'
+          mem: '11264'
+          sync: tar
+          copyback: false
+          run: |
+            set -eu
+            sh ci/provision.sh --disposable-guest build
+            sh ci/guest.sh
+      - name: Verify the pinned release and vendor dependencies on NetBSD
+        run: |
+          ssh netbsd "su - builder -c 'cd port &&
+            export PATH=/usr/pkg/bin:/usr/pkg/sbin:/usr/bin:/usr/sbin:/bin:/sbin &&
+            python3.13 tools/prepare.py work'"
+      - name: Build Codex with the native Rust toolchain
+        run: ssh netbsd "su - builder -c 'cd port && JOBS=3 sh tools/build.sh'"
+      - name: Check startup and unsupported sandbox behavior
+        run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tests/smoke.py'"
+      - name: Verify native command execution and unattended patch rejection
+        run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tests/roundtrip.py'"
+      - name: Collect the tested binary and verify the transfer
+        run: |
+          ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tools/package.py $GITHUB_SHA'"
+          scp -r netbsd:/home/builder/port/out .
+          cd out
+          sha256sum -c SHA256
+          tar -tzf ./*.tar.gz > "$RUNNER_TEMP/contents.txt"
+          grep -E '/(codex|build.json|LICENSE|NOTICE|USAGE.md)$' "$RUNNER_TEMP/contents.txt"
+      - name: Upload the standalone archive
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: codex-netbsd-11.1-amd64
+          path: out/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record the archive checksum
+        env:
+          ARTIFACT: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          {
+            printf '### [Standalone archive](%s)\n\n' "$ARTIFACT"
+            printf 'Native NetBSD 11.1/amd64 build. Tested commands and unattended patch rejection.\n\n'
+            printf 'SHA-256 of the archive inside the artifact\n\n'
+            sed 's/^/    /' out/SHA256
+          } >> "$GITHUB_STEP_SUMMARY"
 
   package:
     name: Install and test the native package
@@ -50,8 +102,6 @@ jobs:
         with:
           name: codex-netbsd-11.1-amd64
           path: bundle
-          github-token: ${{ github.token }}
-          run-id: 52948412025
       - name: Verify the archive before transfer
         working-directory: bundle
         run: sha256sum -c SHA256
