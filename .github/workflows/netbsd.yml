@@ -1,115 +1,39 @@
-name: NetBSD 11.1 amd64
+name: Verify the original 0.180.0 build
 
 on:
-  workflow_dispatch:
   push:
-    branches: [main, 'port/**']
-    paths:
-      - '.github/workflows/netbsd.yml'
-      - 'ci/**'
-      - 'tools/**'
-      - 'patches/**'
-      - 'tests/**'
-      - 'upstream.toml'
-      - 'USAGE.md'
-      - 'NOTICE'
-      - '.gitattributes'
+    branches: ['port/verify-0.180.0-upgrade']
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: codex-native-${{ github.ref }}
+  group: netbsd-original-cli-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  native:
-    name: Build and test the CLI
+  verify:
+    name: Compare shell tool selection on the original executable
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Run offline unit tests and check script syntax
-        run: |
-          export PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pycache"
-          python3 -m compileall -q tools tests
-          python3 -m unittest discover -s tests -v
-          for file in tools/*.sh ci/*.sh; do sh -n "$file"; done
-      - name: Provision the NetBSD guest and verify the native compiler
-        uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
+      - name: Retrieve the original NetBSD standalone archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          release: '11.1'
-          arch: x86_64
-          cpu: '4'
-          mem: '11264'
-          sync: tar
-          copyback: false
-          run: |
-            set -eu
-            sh ci/provision.sh --disposable-guest build
-            sh ci/guest.sh
-      - name: Verify the pinned release and vendor dependencies on NetBSD
-        run: |
-          ssh netbsd "su - builder -c 'cd port &&
-            export PATH=/usr/pkg/bin:/usr/pkg/sbin:/usr/bin:/usr/sbin:/bin:/sbin &&
-            python3.13 tools/prepare.py work'"
-      - name: Compare stock and patched child pipe behavior
-        run: ssh netbsd "su - builder -c 'cd port && sh tools/compare-pipes.sh'"
-      - name: Build Codex with the native Rust toolchain
-        run: ssh netbsd "su - builder -c 'cd port && JOBS=3 sh tools/build.sh'"
-      - name: Test child pipes with the same Tokio library as the CLI
-        run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tools/check-pipes.py'"
-      - name: Check startup and unsupported sandbox behavior
-        run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tests/smoke.py'"
-      - name: Verify 60 native commands and unattended patch refusals
-        run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tests/roundtrip.py --repeat 60'"
-      - name: Collect the tested binary and verify the transfer
-        run: |
-          ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tools/package.py $GITHUB_SHA'"
-          scp -r netbsd:/home/builder/port/out .
-          cd out
-          sha256sum -c SHA256
-          tar -tzf ./*.tar.gz > "$RUNNER_TEMP/contents.txt"
-          grep -E '/(codex|build.json|LICENSE|NOTICE|USAGE.md)$' "$RUNNER_TEMP/contents.txt"
-      - name: Upload the standalone archive
-        id: upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: codex-netbsd-11.1-amd64
-          path: out/
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 14
-      - name: Record the archive checksum
-        env:
-          ARTIFACT: ${{ steps.upload.outputs.artifact-url }}
-        run: |
-          {
-            printf '### [Standalone archive](%s)\n\n' "$ARTIFACT"
-            printf 'Native NetBSD 11.1/amd64 build. Verified child pipes and 60 command sessions.\n\n'
-            printf 'SHA-256 of the archive inside the artifact\n\n'
-            sed 's/^/    /' out/SHA256
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  package:
-    name: Install and test the native package
-    needs: native
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
+          github-token: ${{ github.token }}
+          run-id: 52974552657
           name: codex-netbsd-11.1-amd64
           path: bundle
-      - name: Verify the archive before transfer
-        working-directory: bundle
-        run: sha256sum -c SHA256
-      - name: Build, install, exercise and remove the package in a second guest
+      - name: Check the archive and retrieve the pinned model catalog
+        run: |
+          echo 'ff0457268a722a5bc73cd7a1c7489d9883ea3a9ada4c5d355de408492761c765  bundle/codex-0.180.0-netbsd-11.1-amd64.tar.gz' | sha256sum -c -
+          curl --fail --retry 3 -sS -o models.json https://raw.githubusercontent.com/openai/codex/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/models-manager/models.json
+          python3 -m unittest discover -s tests -v
+      - name: Verify native tool availability with the same model and binary
         uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
         with:
           release: '11.1'
@@ -121,28 +45,13 @@ jobs:
           run: |
             set -eu
             sh ci/provision.sh --disposable-guest runtime
-            sh ci/test-package.sh --disposable-guest
-      - name: Verify the tested package
-        run: |
-          scp -r netbsd:/home/builder/port/out .
-          cd out
-          sha256sum -c SHA256
-      - name: Upload the tested NetBSD package
-        id: upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: codex-netbsd-11.1-amd64-pkg
-          path: out/
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 14
-      - name: Record the package checksum
-        env:
-          ARTIFACT: ${{ steps.upload.outputs.artifact-url }}
-        run: |
-          {
-            printf '### [NetBSD package](%s)\n\n' "$ARTIFACT"
-            printf 'Verified installation, interactive patch approval and package removal.\n\n'
-            printf 'SHA-256 of the package inside the artifact\n\n'
-            sed 's/^/    /' out/SHA256
-          } >> "$GITHUB_STEP_SUMMARY"
+            mkdir /home/builder/check
+            cp -R tests models.json bundle /home/builder/check/
+            chown -R builder /home/builder/check
+            su - builder -c 'set -eu
+              cd check
+              tar -xzf bundle/codex-0.180.0-netbsd-11.1-amd64.tar.gz
+              export CODEX_TEST_BINARY="$PWD/codex-0.180.0-netbsd-11.1-amd64/codex"
+              test "$(cksum -q -a SHA256 "$CODEX_TEST_BINARY")" = "27d62cde76345e6c3e98901fd858697810aee6e63b3f747b2a081c949ddb29e8"
+              /usr/pkg/bin/python3.13 tests/original_cli.py
+            '
