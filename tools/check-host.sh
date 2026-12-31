@@ -8,7 +8,7 @@ fail() { echo "$*" >&2; exit 1; }
 [ "$(id -u)" != 0 ] || fail "Run this check and the build as a regular user."
 [ "$(uname -srm)" = "NetBSD 11.1 amd64" ] || fail "Expected NetBSD 11.1 on amd64."
 for tool in git rustc cargo clang clang++ cmake gmake pkg-config bindgen protoc \
-    python3.13 perl bash rg; do
+    python3.13 perl bash rg readelf; do
     command -v "$tool" >/dev/null || fail "Missing tool: $tool"
 done
 test -r /usr/pkg/lib/libclang.so || fail "Missing /usr/pkg/lib/libclang.so"

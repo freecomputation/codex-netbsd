@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Test native command execution and file editing with a loopback provider."""
+"""Check command execution and unattended patch refusal with a loopback provider."""
 
 from contextlib import contextmanager
 import json
@@ -17,7 +17,7 @@ DEFAULT = Path(__file__).resolve().parents[1] / "work/target/release/codex"
 EXE = Path(os.environ.get("CODEX_TEST_BINARY", DEFAULT)).resolve()
 CALL = "call_netbsd"
 EDIT = "call_patch"
-COMMAND = "uname -srm && cat challenge.txt"
+COMMAND = "echo core-limit=$(ulimit -c) && uname -srm && cat challenge.txt"
 ANSWER = "Native command and approval policy verified."
 
 
@@ -48,7 +48,8 @@ def edit_output(request):
                and item.get("call_id") == EDIT]
     if len(results) != 1:
         raise ValueError("no unique result for the file edit")
-    return json.dumps(results[0].get("output"))
+    output = results[0]["output"]
+    return output if isinstance(output, str) else json.dumps(output)
 
 
 class Exchange:
@@ -73,7 +74,10 @@ class Exchange:
                               "name": tool, "arguments": json.dumps(args)})
         if self.calls == 2:
             result = edit_output(request)
-            if "patch rejected" not in result or "approval settings" not in result:
+            # An unattended CLI can reject the patch before asking, or fail
+            # to obtain approval. Both must leave the file untouched.
+            refused = "patch rejected" in result and "approval settings" in result
+            if not refused and result != "approval request failed":
                 raise ValueError(f"expected an unattended patch rejection: {result[:600]}")
             self.calls = 3
             return stream(3, {"type": "message", "id": "msg_test", "role": "assistant",
@@ -85,7 +89,7 @@ class Exchange:
         if len(results) != 1:
             raise ValueError("no unique result for the native command")
         output = json.dumps(results[0])
-        if "NetBSD 11.1 amd64" not in output or self.challenge not in output:
+        if not all(word in output for word in ("NetBSD 11.1 amd64", "core-limit=0", self.challenge)):
             raise ValueError(f"unexpected native command result: {output[:600]}")
         self.calls = 2
         return request_edit(2, self.challenge)
@@ -183,7 +187,7 @@ def exercise(base):
         raise RuntimeError("missing final message or turn completion")
     if (project / "challenge.txt").read_bytes() != f"{nonce}\n".encode():
         raise RuntimeError("an unapproved edit changed the test file")
-    print("PASS  local Responses exchange, native command, file read, patch rejection and final reply")
+    print("PASS  local provider, native command, core limit, file read, patch refusal and reply")
 
 
 if __name__ == "__main__":

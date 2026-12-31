@@ -112,6 +112,15 @@ def main(revision):
             raise RuntimeError(f"unexpected executable version: {build['cli']}")
         (tree / "build.json").write_text(json.dumps(build, indent=2) + "\n")
         (tree / "libraries.txt").write_text(dependencies + "\n")
+        # Linker warnings can refer to discarded code. Inspect the final ELF.
+        symbols = capture("readelf", "-W", "--dyn-syms", exe)
+        imports = sorted({fields[7] for row in symbols.splitlines()
+                          if len(fields := row.split()) >= 8 and fields[6] == "UND"})
+        if not imports:
+            raise RuntimeError("cannot identify the executable's dynamic imports")
+        (tree / "imports.txt").write_text("\n".join(imports) + "\n")
+        watched = ("kevent", "statvfs", "dup3", "getpwuid_r")
+        print("NetBSD imports:", " ".join(s for s in imports if any(k in s for k in watched)))
         package_list = sorted(row.split()[0] for row in capture("pkg_info").splitlines() if row)
         (tree / "packages.txt").write_text("\n".join(package_list) + "\n")
         archive = out / (name + ".tar.gz")

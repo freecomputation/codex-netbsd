@@ -23,12 +23,15 @@ as a build input.
 | Protobuf | Generate the protocol with the native `protoc` installed by pkgsrc. |
 | Network interfaces | Exclude the obsolete `IFF_NOTRAILERS` constant on NetBSD in the affected versions of `nix`. |
 | Command line | Raise the derive recursion limit on NetBSD and add an explicit warning before starting a session. |
+| Process limits | Use the upstream BSD hardening routine before starting the CLI runtime. |
 | Startup | Default daemon autostart and the upstream updater check to off on NetBSD. |
 
 The build keeps Cargo's global registry intact. The preparation script checks
 the SHA-256 of each affected `nix` crate against the original lockfile,
 extracts it under `work/crates` and guards one flag declaration. Local
-path overrides refer to these copies.
+path overrides refer to these copies. In `nix` 0.28.0 the port also declares
+six existing configuration aliases to the Rust compiler. This preserves
+configuration checks without repeating hundreds of warnings for those names.
 
 Cargo updates the workspace entries in the release lockfile while staging
 dependencies. The preparation step rejects any remote package whose name,
@@ -37,11 +40,30 @@ the three overrides resolve locally, then asks Cargo to resolve the NetBSD
 target with `--frozen`. Compilation also uses `--frozen`. This controls Cargo's
 network use. It does not confine arbitrary build scripts.
 
+## NetBSD library interfaces
+
+The Rust dependencies reference several compatibility entry points in
+NetBSD libc. In particular, the event structure used by the Rust bindings
+differs from the one in the current system header. NetBSD provides
+[conversion code for kevent](https://github.com/NetBSD/src/blob/netbsd-11/lib/libc/compat/sys/compat_kevent.c).
+Changing the symbol name alone would pass the wrong structure to the kernel.
+
+The linker can also report calls to the compatibility interfaces for
+[statvfs](https://github.com/NetBSD/src/blob/netbsd-11/lib/libc/compat/sys/compat_statvfs.c),
+[dup3](https://github.com/NetBSD/src/blob/netbsd-11/lib/libc/compat/sys/compat_dup3.c)
+and [getpwuid_r](https://github.com/NetBSD/src/blob/netbsd-11/lib/libc/compat/gen/compat_getpwent.c).
+Warnings can include unused code removed at link time. The archive records
+the shared libraries in `libraries.txt` and the final executable's dynamic
+imports in `imports.txt`. Review both when changing the Rust dependencies
+or the NetBSD target. CI exercises the CLI on the tested system and does
+not establish compatibility with other NetBSD releases.
+
 ## Build and test boundaries
 
-The Linux CI runner fetches and checks the sources. The first NetBSD guest
-runs the compiler, linker and CLI. A second NetBSD guest installs the
-runtime dependencies and test tools without the Rust toolchain. The CI
+The Linux CI runner runs the offline unit tests and starts two NetBSD guests.
+The first guest fetches and checks the sources, vendors the dependencies
+and runs the compiler, linker and CLI. The second guest installs runtime
+dependencies and test tools without the Rust toolchain. The CI
 provisioning script configures pkgin and creates an unprivileged account
 in each disposable guest. Do not run it on an existing system.
 The [quarterly package directory](https://cdn.netbsd.org/pub/pkgsrc/packages/NetBSD/x86_64/11.0_2026Q3/All/)
@@ -58,11 +80,13 @@ The following checks have distinct purposes.
 * `python3.13 tests/smoke.py` checks help, version, session acknowledgement,
   the signed-out state and the explicit error for an unsupported sandbox.
 * `python3.13 tests/roundtrip.py` uses a new home, a temporary workspace
-  and an HTTP server bound to loopback. After checking the OS and the
-  random contents of the test file, the server requests a file edit. The
-  test checks the exact bytes on disk and the CLI's final message.
+  and an HTTP server bound to loopback. After checking the OS, the core file
+  size limit and the random contents of the test file, the server requests
+  a file edit. The CLI must reject the patch and leave the file untouched.
 * `python3.13 tests/terminal.py` drives the UI in a private tmux session.
-  A random reply must appear in the terminal and the CLI must exit cleanly.
+  It waits for the named file in the approval prompt, checks that the file
+  is unchanged, approves one edit and verifies its exact bytes. A random
+  reply must appear in the terminal and the CLI must exit cleanly.
 * In the second guest, `ci/test-package.sh` checks installation, ownership,
   binary identity, runtime behavior and removal.
 

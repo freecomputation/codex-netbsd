@@ -35,7 +35,8 @@ class ResolutionTests(unittest.TestCase):
 
     def test_v8_dependency(self):
         with self.assertRaisesRegex(ValueError, "V8"):
-            prepare.verify_resolution(self.before, self.local + [{"name": "v8", "version": "152.2.0"}])
+            dep = {"name": "v8", "version": "152.2.0"}
+            prepare.verify_resolution(self.before, [*self.local, dep])
 
 
 class PatchTests(unittest.TestCase):
@@ -49,6 +50,18 @@ class PatchTests(unittest.TestCase):
         for bad in ["", key + "\n" + key]:
             with self.assertRaises(ValueError):
                 prepare.patch_flags(bad)
+
+    def test_cfg_declarations_match_the_old_build_script(self):
+        aliases = ["apple_targets", "bsd", "linux_android", "freebsdlike", "netbsdlike", "solarish"]
+        body = "".join(f"        {name}: {{ any(a, b) }},\n" for name in aliases)
+        source = "fn main() {\n    cfg_aliases! {\n" + body + "    }\n}\n"
+        result = prepare.declare_nix_aliases(source)
+        self.assertEqual(result.count("rustc-check-cfg="), len(aliases))
+        self.assertIn(body, result)
+        for name in aliases:
+            self.assertIn(f"rustc-check-cfg=cfg({name})", result)
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            prepare.declare_nix_aliases(source.replace("solarish:", "changed:"))
 
     def test_archive_digest_is_enforced_before_extraction(self):
         data = b"synthetic archive"

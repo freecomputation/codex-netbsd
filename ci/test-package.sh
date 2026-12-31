@@ -30,6 +30,9 @@ pkg_add -I "$pkg"
 test -s /usr/pkg/share/doc/codex-netbsd/NOTICE
 test -s /usr/pkg/share/doc/codex-netbsd/LICENSE
 test -s /usr/pkg/share/doc/codex-netbsd/USAGE.md
+test -s /usr/pkg/share/doc/codex-netbsd/imports.txt
+test -s /usr/pkg/share/doc/codex-netbsd/dependencies.json
+[ "$(stat -f '%u:%g:%Sp' /usr/pkg/bin/codex)" = "0:0:-rwxr-xr-x" ]
 cmp /usr/pkg/bin/codex "$dir"/codex-*-netbsd-11.1-amd64/codex
 
 su - builder -c 'set -eu
@@ -37,8 +40,10 @@ su - builder -c 'set -eu
     export PATH=/usr/pkg/bin:/usr/bin:/bin
     export CODEX_TEST_BINARY=/usr/pkg/bin/codex
     python3.13 tests/smoke.py
-    python3.13 tests/roundtrip.py
-    python3.13 tests/terminal.py
+    result=0
+    python3.13 tests/roundtrip.py || result=1
+    python3.13 tests/terminal.py || result=1
+    exit "$result"
 '
 
 pkg_delete "$name"

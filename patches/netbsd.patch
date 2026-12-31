@@ -139,7 +139,18 @@ diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
  ///
  /// If no subcommand is specified, options will be forwarded to the interactive CLI.
  #[derive(Debug, Parser)]
-@@ -1069,6 +1072,24 @@
+@@ -1046,6 +1049,10 @@
+ }
+ 
+ fn main() -> anyhow::Result<()> {
++    // Do this before the runtime starts threads or any helpers are launched.
++    #[cfg(target_os = "netbsd")]
++    codex_process_hardening::pre_main_hardening();
++
+     codex_build_info::initialize!();
+     let remote_control_disabled = codex_app_server::take_remote_control_disabled_env();
+     arg0_dispatch_or_else(move |arg0_paths: Arg0DispatchPaths| async move {
+@@ -1069,6 +1076,24 @@
          subcommand,
      } = config_override_args::try_parse_from(std::env::args_os())
          .unwrap_or_else(|error| error.exit());
@@ -192,3 +203,43 @@ diff --git a/codex-rs/features/src/lib.rs b/codex-rs/features/src/lib.rs
      },
      FeatureSpec {
          id: Feature::TuiWorkspace,
+diff --git a/codex-rs/process-hardening/src/lib.rs b/codex-rs/process-hardening/src/lib.rs
+--- a/codex-rs/process-hardening/src/lib.rs
++++ b/codex-rs/process-hardening/src/lib.rs
+@@ -16,8 +16,8 @@
+     #[cfg(target_os = "macos")]
+     pre_main_hardening_macos();
+ 
+-    // On FreeBSD and OpenBSD, apply similar hardening to Linux/macOS:
+-    #[cfg(any(target_os = "freebsd", target_os = "openbsd"))]
++    // Modified by codex-netbsd to apply the same process limits on NetBSD.
++    #[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+     pre_main_hardening_bsd();
+ 
+     #[cfg(windows)]
+@@ -71,9 +71,9 @@
+     }
+ }
+ 
+-#[cfg(any(target_os = "freebsd", target_os = "openbsd"))]
+-pub(crate) fn pre_main_hardening_bsd() {
+-    // FreeBSD/OpenBSD: set RLIMIT_CORE to 0 and clear LD_* env vars
++#[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
++pub(crate) fn pre_main_hardening_bsd() {
++    // Set RLIMIT_CORE to 0 and clear LD_* environment variables.
+     set_core_file_size_limit_to_zero();
+ 
+     remove_env_vars_with_prefix(b"LD_");
+diff --git a/codex-rs/cli/Cargo.toml b/codex-rs/cli/Cargo.toml
+--- a/codex-rs/cli/Cargo.toml
++++ b/codex-rs/cli/Cargo.toml
+@@ -113,6 +113,10 @@
+ url = { workspace = true }
+ which = { workspace = true }
+ 
++# Modified by codex-netbsd to use the existing BSD hardening routine.
++[target.'cfg(target_os = "netbsd")'.dependencies]
++codex-process-hardening = { workspace = true }
++
+ [target.'cfg(all(target_os = "linux", target_env = "musl", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+ tikv-jemallocator = { workspace = true }

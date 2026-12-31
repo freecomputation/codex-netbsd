@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-from roundtrip import EXE, edit_output, local_provider, request_edit, stream
+from roundtrip import EDIT, EXE, edit_output, local_provider, request_edit, stream
 
 
 class TerminalExchange:
@@ -22,10 +22,22 @@ class TerminalExchange:
         self.approved = False
         self.error = None
         self.received = False
+        self.background = 0
 
     def respond(self, request):
+        items = request.get("input", [])
+        edited = any(item.get("call_id") == EDIT and item.get("type") == "custom_tool_call_output"
+                     for item in items if isinstance(item, dict))
+        # Auxiliary requests must never receive a tool call or the proof of a reply.
+        if not edited and (self.received or not request.get("tools")):
+            self.background += 1
+            if self.background > 4:
+                raise ValueError("unexpected number of background requests")
+            return stream(10 + self.background, {"type": "message", "id": "msg_background",
+                          "role": "assistant", "content": [{"type": "output_text",
+                          "text": "NetBSD test session"}]})
         if not self.received:
-            if self.prompt not in json.dumps(request.get("input", [])):
+            if self.prompt not in json.dumps(items):
                 raise ValueError("missing initial terminal prompt")
             self.received = True
             return request_edit(1, self.nonce)
@@ -68,7 +80,8 @@ def exercise(base):
                     tmux("send-keys", "-t", "probe", "2")
                     kept_model = True
                 if fixture.received and not fixture.approved and all(label in pane for label in (
-                    "Would you like to make the following edits?", "challenge.txt", "Yes, proceed"
+                    "Would you like to make the following edits?", f"Destination: {target}",
+                    f"+verified {fixture.nonce}", "1. Yes, proceed (y)"
                 )):
                     if target.read_bytes() != original:
                         raise RuntimeError("file changed before approval")
