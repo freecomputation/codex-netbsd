@@ -4,7 +4,7 @@
 import unittest
 
 from roundtrip import ANSWER, CALL, COMMAND, EDIT, HOST_MODEL, Exchange, RequiredHost, tool_names
-from terminal import TerminalExchange
+from terminal import StablePrompt, TerminalExchange
 
 
 class ExchangeTests(unittest.TestCase):
@@ -88,10 +88,52 @@ class ExchangeTests(unittest.TestCase):
             self.assertEqual(fixture.calls, 1)
 
 
+def user_message(text):
+    return {"type": "message", "role": "user",
+            "content": [{"type": "input_text", "text": text}]}
+
+
 class TerminalTests(unittest.TestCase):
+    def test_partial_or_interrupted_approval_must_settle_again(self):
+        prompt = StablePrompt("Destination: challenge.txt", "1. Yes, proceed (y)")
+        pane = "Destination: challenge.txt\n1. Yes, proceed (y)"
+        self.assertFalse(prompt.ready(pane, 0))
+        self.assertFalse(prompt.ready(pane, 1))
+        self.assertFalse(prompt.ready("1. Yes, proceed (y)", 2))
+        self.assertFalse(prompt.ready(pane, 3))
+        self.assertFalse(prompt.ready(pane, 4))
+        self.assertTrue(prompt.ready(pane, 4.5))
+
+    def test_title_can_arrive_before_or_after_the_interactive_request(self):
+        for model in (None, HOST_MODEL):
+            with self.subTest(model=model):
+                fixture = TerminalExchange(check_shell=model is not None)
+                tools = [{"name": "apply_patch"}, {"name": "exec_command"}]
+                title = {"model": model, "tools": tools,
+                         "input": [user_message("Generate a title for " + fixture.prompt)],
+                         "text": {"format": {"type": "json_schema",
+                                  "schema": {"properties": {"title": {"type": "string"}}}}}}
+                response = fixture.respond(title)
+                self.assertIn(b"Check NetBSD tools", response)
+                self.assertNotIn(b"tool_call", response)
+                self.assertNotIn(b"function_call", response)
+                self.assertFalse(fixture.received)
+                request = {"model": model, "tools": tools, "input": [user_message(fixture.prompt)]}
+                self.assertIn(b"call_", fixture.respond(request))
+                self.assertTrue(fixture.received)
+                self.assertIn(b"Check NetBSD tools", fixture.respond(title))
+                self.assertFalse(fixture.approved)
+
+    def test_prompt_quoted_in_a_different_request_cannot_get_an_edit(self):
+        fixture = TerminalExchange()
+        for text in ("something else", "Summarize this: " + fixture.prompt):
+            with self.assertRaisesRegex(ValueError, "terminal prompt"):
+                fixture.respond({"input": [user_message(text)], "tools": [{"name": "apply_patch"}]})
+            self.assertFalse(fixture.received)
+
     def test_ui_must_approve_an_edit_before_the_reply(self):
         fixture = TerminalExchange()
-        request = {"input": [fixture.prompt], "tools": [{"name": "apply_patch"}]}
+        request = {"input": [user_message(fixture.prompt)], "tools": [{"name": "apply_patch"}]}
         call = fixture.respond(request)
         self.assertIn(fixture.nonce.encode(), call)
         other = fixture.respond({"input": [{"type": "message"}], "tools": [{"name": "extra"}]})
@@ -107,7 +149,7 @@ class TerminalTests(unittest.TestCase):
 
     def test_shell_result_is_required_before_interactive_patch(self):
         fixture = TerminalExchange(check_shell=True)
-        request = {"model": HOST_MODEL, "input": [fixture.prompt],
+        request = {"model": HOST_MODEL, "input": [user_message(fixture.prompt)],
                    "tools": [{"name": "shell_command"}, {"name": "apply_patch"}]}
         call = fixture.respond(request)
         self.assertIn(COMMAND.encode(), call)
@@ -121,7 +163,7 @@ class TerminalTests(unittest.TestCase):
 
     def test_background_request_cannot_produce_a_patch_or_proof(self):
         fixture = TerminalExchange()
-        response = fixture.respond({"input": [fixture.prompt], "tools": []})
+        response = fixture.respond({"input": [user_message(fixture.prompt)], "tools": []})
         self.assertNotIn(b"apply_patch", response)
         self.assertNotIn(fixture.answer.encode(), response)
         self.assertFalse(fixture.received)

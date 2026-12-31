@@ -15,6 +15,22 @@ from roundtrip import (CALL, DIRECT_MODEL, EDIT, EXE, HOST_MODEL, Exchange, edit
                        local_provider, request_edit, stream, tool_names)
 
 
+class StablePrompt:
+    """The TUI drains pending keys as it opens a modal. Wait for a steady prompt."""
+
+    def __init__(self, *labels):
+        self.labels = labels
+        self.since = None
+
+    def ready(self, pane, now):
+        if not all(label in pane for label in self.labels):
+            self.since = None
+            return False
+        if self.since is None:
+            self.since = now
+        return now - self.since >= 1.5
+
+
 class TerminalExchange:
     def __init__(self, *, check_shell=False):
         self.answer = "terminal-" + secrets.token_hex(8)
@@ -26,7 +42,20 @@ class TerminalExchange:
         self.received = False
         self.background = 0
 
+    def background_reply(self, text):
+        self.background += 1
+        if self.background > 4:
+            raise ValueError("unexpected number of background requests")
+        return stream(10 + self.background, {"type": "message", "id": "msg_background",
+                      "role": "assistant", "content": [{"type": "output_text", "text": text}]})
+
     def respond(self, request):
+        # The read-only title turn can race the interactive turn. It quotes the
+        # same prompt and can advertise tools, but requires a structured title.
+        fmt = (request.get("text") or {}).get("format") or {}
+        if (fmt.get("type") == "json_schema"
+                and "title" in (fmt.get("schema") or {}).get("properties", {})):
+            return self.background_reply(json.dumps({"title": "Check NetBSD tools"}))
         items = request.get("input", [])
         edited = any(item.get("call_id") == EDIT and item.get("type") == "custom_tool_call_output"
                      for item in items if isinstance(item, dict))
@@ -38,14 +67,14 @@ class TerminalExchange:
             return self.shell.respond(request)
         # Auxiliary requests must never receive a tool call or the proof of a reply.
         if not edited and (self.received or not tool_names(request)):
-            self.background += 1
-            if self.background > 4:
-                raise ValueError("unexpected number of background requests")
-            return stream(10 + self.background, {"type": "message", "id": "msg_background",
-                          "role": "assistant", "content": [{"type": "output_text",
-                          "text": "NetBSD test session"}]})
+            return self.background_reply("NetBSD test session")
         if not self.received:
-            if self.prompt not in json.dumps(items):
+            # Only a matching user text part can begin the interactive exchange.
+            if not any(
+                part.get("type") == "input_text" and part.get("text") == self.prompt
+                for item in items if isinstance(item, dict) and item.get("role") == "user"
+                for part in item.get("content", []) if isinstance(part, dict)
+            ):
                 raise ValueError("missing initial terminal prompt")
             self.received = True
             if self.shell:
@@ -82,19 +111,22 @@ def exercise(base, *, model):
         launch += f'; echo "$?" > {shlex.quote(str(status))}; exec /bin/sh'
         try:
             tmux("new-session", "-d", "-s", "probe", "-x", "132", "-y", "45", launch)
+            upgrade = StablePrompt("1. Try new model", "2. Use existing model")
+            approval = StablePrompt(
+                "Would you like to make the following edits?", f"Destination: {target}",
+                f"+verified {fixture.nonce}", "1. Yes, proceed (y)",
+                "Press enter to confirm or esc to cancel",
+            )
             kept_model = False
             end = time.monotonic() + 60
             while True:
-                pane = tmux("capture-pane", "-p", "-t", "probe", "-S", "-100")
-                # A fresh home can trigger an upgrade prompt for the fixture model.
-                if (not kept_model and not fixture.received and "1. Try new model" in pane
-                        and "2. Use existing model" in pane):
+                # Stale prompts in the scrollback must never trigger a keystroke.
+                pane = tmux("capture-pane", "-p", "-t", "probe")
+                now = time.monotonic()
+                if not kept_model and not fixture.received and upgrade.ready(pane, now):
                     tmux("send-keys", "-t", "probe", "2")
                     kept_model = True
-                if fixture.received and not fixture.approved and all(label in pane for label in (
-                    "Would you like to make the following edits?", f"Destination: {target}",
-                    f"+verified {fixture.nonce}", "1. Yes, proceed (y)"
-                )):
+                if fixture.received and not fixture.approved and approval.ready(pane, now):
                     if target.read_bytes() != original:
                         raise RuntimeError("file changed before approval")
                     fixture.approved = True
