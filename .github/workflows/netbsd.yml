@@ -1,0 +1,43 @@
+name: NetBSD 11.1 amd64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'port/**']
+    paths:
+      - '.github/workflows/netbsd.yml'
+      - 'ci/**'
+      - 'tools/**'
+      - 'patches/**'
+      - 'tests/**'
+      - 'upstream.toml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: netbsd-amd64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Native toolchain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify the compiler and C headers in a fresh NetBSD guest
+        uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d
+        with:
+          release: '11.1'
+          arch: x86_64
+          cpu: '3'
+          mem: '10240'
+          copyback: false
+          run: |
+            set -eu
+            sh ci/provision.sh --disposable-guest
+            cp tools/check-host.sh /home/builder/check-host.sh
+            su - builder -c 'sh check-host.sh'
