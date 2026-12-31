@@ -203,6 +203,20 @@ diff --git a/codex-rs/features/src/lib.rs b/codex-rs/features/src/lib.rs
      },
      FeatureSpec {
          id: Feature::TuiWorkspace,
+diff --git a/codex-rs/cli/Cargo.toml b/codex-rs/cli/Cargo.toml
+--- a/codex-rs/cli/Cargo.toml
++++ b/codex-rs/cli/Cargo.toml
+@@ -113,6 +113,10 @@
+ url = { workspace = true }
+ which = { workspace = true }
+ 
++# Modified by codex-netbsd to use the existing BSD hardening routine.
++[target.'cfg(target_os = "netbsd")'.dependencies]
++codex-process-hardening = { workspace = true }
++
+ [target.'cfg(all(target_os = "linux", target_env = "musl", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
+ tikv-jemallocator = { workspace = true }
+ 
 diff --git a/codex-rs/process-hardening/src/lib.rs b/codex-rs/process-hardening/src/lib.rs
 --- a/codex-rs/process-hardening/src/lib.rs
 +++ b/codex-rs/process-hardening/src/lib.rs
@@ -230,16 +244,3 @@ diff --git a/codex-rs/process-hardening/src/lib.rs b/codex-rs/process-hardening/
      set_core_file_size_limit_to_zero();
  
      remove_env_vars_with_prefix(b"LD_");
-diff --git a/codex-rs/cli/Cargo.toml b/codex-rs/cli/Cargo.toml
---- a/codex-rs/cli/Cargo.toml
-+++ b/codex-rs/cli/Cargo.toml
-@@ -113,6 +113,10 @@
- url = { workspace = true }
- which = { workspace = true }
- 
-+# Modified by codex-netbsd to use the existing BSD hardening routine.
-+[target.'cfg(target_os = "netbsd")'.dependencies]
-+codex-process-hardening = { workspace = true }
-+
- [target.'cfg(all(target_os = "linux", target_env = "musl", any(target_arch = "x86_64", target_arch = "aarch64")))'.dependencies]
- tikv-jemallocator = { workspace = true }
