@@ -6,13 +6,14 @@
 runs natively on **NetBSD 11.1/amd64**. This independent port builds the
 [pinned OpenAI source](upstream.toml) with the native Rust toolchain.
 
-On 31 December 2026, a user reported a successful **ChatGPT sign-in**
-on a native NetBSD build. They built the CLI from source and launched
-an interactive session with `codex`. [Automated tests](#what-the-tests-establish)
+On 31 December 2026, a user reported a working interactive session on
+NetBSD after building the CLI from source, signing in with **ChatGPT**
+and launching `codex`. [Automated tests](#what-the-tests-establish)
 cover command execution, file edits and package installation.
 
 If a previous build reports a missing `codex-code-mode-host`, see
-[Update a source build](#update-a-source-build).
+[Update a source build](#update-a-source-build). For an HTTP 400 that names
+`web.run`, see the [web search workaround](#web-search-workaround).
 
 > [!WARNING]
 > **NetBSD has no Codex command sandbox.** Commands can access the files and
@@ -116,6 +117,22 @@ to identify the two CI builds.
 To skip compilation, [install a new package or standalone archive](#install-from-github-actions).
 Pulling the repository alone leaves the installed executable unchanged.
 
+## Web search workaround
+
+If a request fails with HTTP 400 because `web.run` is reserved and must
+match the model's configured schema, exit Codex and start a fresh session
+as a regular user. Keep the same model.
+
+```sh
+CODEX_NETBSD_ACK_NO_SANDBOX=1 codex -c 'web_search="disabled"'
+```
+
+This disables built-in web search for that launch only. It requires no
+rebuild or change to `config.toml`. A [NetBSD test](https://github.com/freecomputation/codex-netbsd/actions/runs/53024899523)
+confirmed that the override removed `web.run` from the request while
+keeping the shell and file-edit tools available. The [upstream report](https://github.com/openai/codex/issues/67627)
+describes the same error with direct tools.
+
 ## What the tests establish
 
 The [NetBSD workflow](https://github.com/freecomputation/codex-netbsd/actions/workflows/netbsd.yml?query=branch%3Amain)
@@ -137,8 +154,8 @@ drives the terminal UI and removes the package.
   runs a shell command before asking for edit approval.
 
 CI uses a local server with scripted Responses API events and needs no
-account. The manual test confirmed sign-in and startup. A live shell
-command requested by a hosted model still needs confirmation.
+account. The user confirmed sign-in and an interactive session. A live
+shell command requested by a hosted model still needs confirmation.
 
 The port uses direct tools when the model requests Code Mode and the
 host is missing. It does not include `codex-code-mode-host` or its V8
