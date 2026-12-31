@@ -1,0 +1,13 @@
+# The tag must resolve to this commit before any source changes are applied.
+[codex]
+repository = "https://github.com/openai/codex.git"
+tag = "rust-v0.180.0"
+commit = "cc8ab2ea5654c15673ca3095fee461c88429a0c3"
+version = "0.180.0"
+
+# Checksums come from Cargo.lock at the commit above.
+[nix]
+versions = ["0.28.0", "0.29.0", "0.30.1"]
+
+[tokio]
+version = "1.52.3"
