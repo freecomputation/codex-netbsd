@@ -66,7 +66,7 @@ def exercise(base):
             ).stdout
 
         # Leave a shell open after the program exits so a failure is inspectable.
-        launch = shlex.join([str(EXE), "--no-daemon", "--no-alt-screen", fixture.prompt])
+        launch = shlex.join([str(EXE), "--no-alt-screen", fixture.prompt])
         launch += f'; echo "$?" > {shlex.quote(str(status))}; exec /bin/sh'
         try:
             tmux("new-session", "-d", "-s", "probe", "-x", "132", "-y", "45", launch)

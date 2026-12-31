@@ -36,8 +36,9 @@ inside the guest.
 
 ## Builds
 
-Review the [source pin](upstream.toml), the [patch](patches/netbsd.patch)
-and the dependency changes before running a build. Use a regular account.
+Review the [source pin](upstream.toml), [CLI patch](patches/netbsd.patch),
+[Tokio patch](patches/tokio-netbsd.patch) and dependency changes before
+running a build. Use a regular account.
 Cargo build scripts and procedural macros execute code during compilation.
 A matching archive digest detects changes to the downloaded bytes. It does
 not by itself authenticate the publisher.

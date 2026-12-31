@@ -4,7 +4,7 @@
 
 [upstream.toml](../upstream.toml) identifies both the tag and the Git commit.
 The build checks the commit ID and the Cargo workspace version before
-applying [the patch](../patches/netbsd.patch). The pinned source is
+applying [the CLI patch](../patches/netbsd.patch). The pinned source is
 [Codex CLI 0.170.0](https://github.com/openai/codex/tree/29eb79e9866b3262a777fdf8195c1b9e63684c91).
 Its [Rust toolchain file](https://github.com/openai/codex/blob/29eb79e9866b3262a777fdf8195c1b9e63684c91/codex-rs/rust-toolchain.toml)
 specifies Rust 1.95.0. The NetBSD 11.1 guest uses pkgsrc Rust 1.96.1.
@@ -22,23 +22,52 @@ as a build input.
 | Windows sandbox | Move the Microsoft MXC SDK dependency to the Windows target. |
 | Protobuf | Generate the protocol with the native `protoc` installed by pkgsrc. |
 | Network interfaces | Exclude the obsolete `IFF_NOTRAILERS` constant on NetBSD in the affected versions of `nix`. |
+| Process I/O | Register read-only child pipes for read notifications on NetBSD. |
 | Command line | Raise the derive recursion limit on NetBSD and add an explicit warning before starting a session. |
 | Process limits | Use the upstream BSD hardening routine before starting the CLI runtime. |
 | Startup | Default daemon autostart and the upstream updater check to off on NetBSD. |
 
 The build keeps Cargo's global registry intact. The preparation script checks
-the SHA-256 of each affected `nix` crate against the original lockfile,
-extracts it under `work/crates` and guards one flag declaration. Local
-path overrides refer to these copies. In `nix` 0.28.0 the port also declares
-six existing configuration aliases to the Rust compiler. This preserves
-configuration checks without repeating hundreds of warnings for those names.
+the SHA-256 of the affected `nix` and `tokio` archives against the original
+lockfile before extracting them under `work/crates`. Local path overrides
+refer to these private copies. The `nix` change guards one interface flag
+and, in 0.28.0, declares six existing configuration aliases to the compiler.
 
 Cargo updates the workspace entries in the release lockfile while staging
 dependencies. The preparation step rejects any remote package whose name,
 version, source or checksum differs from the original set. It checks that
-the three overrides resolve locally, then asks Cargo to resolve the NetBSD
+all four overrides resolve locally, then asks Cargo to resolve the NetBSD
 target with `--frozen`. Compilation also uses `--frozen`. This controls Cargo's
 network use. It does not confine arbitrary build scripts.
+
+## Short-lived commands
+
+A shell command could finish successfully while Codex reported a launch
+failure with `Bad file descriptor`. Retrying such a command could repeat
+its effects. The problem was reproducible with the unmodified Tokio
+library by waiting for a child to exit before collecting stdout.
+
+[Tokio 1.52.3](https://github.com/tokio-rs/tokio/blob/tokio-1.52.3/tokio/src/io/poll_evented.rs#L89-L91)
+normally asks for both read and write readiness. On NetBSD, registering
+`EVFILT_WRITE` for a pipe whose peer is already closed returns `EBADF` in
+[pipe_kqfilter](https://github.com/NetBSD/src/blob/netbsd-11/sys/kern/sys_pipe.c#L1134-L1162).
+The [Tokio patch](../patches/tokio-netbsd.patch) checks the pipe's access
+mode and requests only read readiness for read-only child output. Buffered
+bytes and EOF still reach the caller. Write-capable pipes keep their
+original behavior. Errors still propagate and the port never retries a
+failed process launch to work around this problem.
+
+The [regression test](../tests/child_pipes.rs) deliberately waits for the
+child before registering the pipes, then checks both streams to EOF. A
+second child checks live stdin and stdout.
+
+* After preparation, `sh tools/compare-pipes.sh` compares a temporary copy
+  with the patch reversed against the patched library. Both builds use the
+  offline dependency set. The script repeats the patched test 30 times.
+* After the CLI build, `python3.13 tools/check-pipes.py` links the same
+  test to the exact Tokio library used to build the CLI.
+* `python3.13 tests/roundtrip.py --repeat 60` checks the full command path
+  in new processes. A single failed session fails the check.
 
 ## NetBSD library interfaces
 
@@ -111,7 +140,7 @@ python3.13 tools/netbsd_package.py "work/$name" out/pkg
 
 The first script collects compiler records, license files, the dynamic
 linker report and the resolved lockfile. The second checks the upstream pin,
-platform, patch and file hashes. It uses `pkg_create` with the installation
+platform, both patches and file hashes. It uses `pkg_create` with the installation
 prefix `/usr/pkg` and records the runtime dependencies. Neither script
 installs files on the build host. Treat the input tree as trusted code.
 Only package your own build.
@@ -122,7 +151,7 @@ Only package your own build.
    and sandbox selection with the current revision.
 2. Update the commit, tag and version together. Inspect the new lockfile
    before changing the set of local overrides.
-3. Refresh the patch against a clean checkout. Keep a change notice in each
+3. Refresh the patches against clean sources. Keep a change notice in each
    modified upstream file. Remove changes fixed upstream.
 4. Prepare a fresh work directory, build on the target and run the runtime
    checks. Inspect the native libraries, license inventory and CLI help.

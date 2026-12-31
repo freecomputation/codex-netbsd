@@ -41,10 +41,12 @@ def verify_resolution(before, after):
     extra = external(after) - external(before)
     if extra:
         raise ValueError(f"unexpected dependency resolution: {sorted(extra)}")
-    for version in PIN["nix"]["versions"]:
-        matches = [p for p in after if (p["name"], p["version"]) == ("nix", version)]
+    overrides = [("nix", v) for v in PIN["nix"]["versions"]]
+    overrides.append(("tokio", PIN["tokio"]["version"]))
+    for name, version in overrides:
+        matches = [p for p in after if (p["name"], p["version"]) == (name, version)]
         if len(matches) != 1 or "source" in matches[0]:
-            raise ValueError(f"missing local override for nix {version}")
+            raise ValueError(f"missing local override for {name} {version}")
     if any(p["name"] in {"v8", "codex-code-mode-runtime"} for p in after):
         raise ValueError("the CLI dependency graph still contains the V8 runtime")
 
@@ -91,29 +93,43 @@ def declare_nix_aliases(source):
                           + declarations + "    cfg_aliases! {")
 
 
-def prepare_nix(crates, packages):
+def unpack_crate(crates, packages, crate, version):
+    """Use only the registry archive authenticated by the upstream lockfile."""
+    name = f"{crate}-{version}"
+    rows = [p for p in packages if p["name"] == crate
+            and p["version"] == version and p.get("source") == REGISTRY]
+    if len(rows) != 1:
+        raise ValueError(f"expected a single pinned package for {name}")
+    archive = crates / f"{name}.crate"
+    download(f"https://static.crates.io/crates/{crate}/{name}.crate",
+             archive, rows[0]["checksum"])
+    with tarfile.open(archive, "r:gz") as tar:
+        if any(not m.name.startswith(name + "/") or not (m.isfile() or m.isdir())
+               for m in tar):
+            raise ValueError(f"unexpected archive entry in {name}")
+        tar.extractall(crates, filter="data")
+    archive.unlink()
+    return crates / name
+
+
+def prepare_crates(crates, packages):
     crates.mkdir()
     for version in PIN["nix"]["versions"]:
-        name = f"nix-{version}"
-        rows = [p for p in packages if p["name"] == "nix"
-                and p["version"] == version and p.get("source") == REGISTRY]
-        if len(rows) != 1:
-            raise ValueError(f"expected a single pinned package for {name}")
-        archive = crates / f"{name}.crate"
-        download(f"https://static.crates.io/crates/nix/{name}.crate",
-                 archive, rows[0]["checksum"])
-        with tarfile.open(archive, "r:gz") as tar:
-            if any(not m.name.startswith(name + "/") or not (m.isfile() or m.isdir())
-                   for m in tar):
-                raise ValueError(f"unexpected archive entry in {name}")
-            tar.extractall(crates, filter="data")
-        archive.unlink()
-        flags = crates / name / "src/net/if_.rs"
+        source = unpack_crate(crates, packages, "nix", version)
+        flags = source / "src/net/if_.rs"
         flags.write_text(patch_flags(flags.read_text()))
         if version == "0.28.0":
-            build = crates / name / "build.rs"
+            build = source / "build.rs"
             build.write_text(declare_nix_aliases(build.read_text()))
-        print(f"Verified and patched {name}", flush=True)
+        print(f"Verified and patched {source.name}", flush=True)
+
+    source = unpack_crate(crates, packages, "tokio", PIN["tokio"]["version"])
+    patch = ROOT / "patches/tokio-netbsd.patch"
+    # The caller's port checkout may be an ancestor of this private directory.
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(crates))
+    run("git", "apply", "--check", patch, cwd=source, env=env)
+    run("git", "apply", patch, cwd=source, env=env)
+    print(f"Verified and patched {source.name}", flush=True)
 
 
 def prepare(work):
@@ -137,9 +153,9 @@ def prepare(work):
     run("git", "apply", "--check", "--index", patch, cwd=root)
     run("git", "apply", "--index", patch, cwd=root)
     run("git", "diff", "--cached", "--check", cwd=root)
-    prepare_nix(work / "crates", original)
+    prepare_crates(work / "crates", original)
 
-    # Cargo updates the release's workspace versions and the three local
+    # Cargo updates the release's workspace versions and the local
     # path overrides. Audit all external sources before compiling anything.
     print("Vendoring upstream dependencies...", flush=True)
     with tempfile.TemporaryFile(mode="w+t") as log:
@@ -163,7 +179,8 @@ def prepare(work):
     # The offline kit has no Git remotes, credentials, or compiler output.
     shutil.rmtree(root / ".git")
     shutil.copyfile(ROOT / "upstream.toml", work / "upstream.toml")
-    shutil.copyfile(patch, work / "netbsd.patch")
+    for name in ("netbsd.patch", "tokio-netbsd.patch"):
+        shutil.copyfile(ROOT / "patches" / name, work / name)
     print("Verified offline dependency resolution.", flush=True)
 
 

@@ -1,0 +1,45 @@
+diff --git a/src/process/unix/mod.rs b/src/process/unix/mod.rs
+--- a/src/process/unix/mod.rs
++++ b/src/process/unix/mod.rs
+@@ -339,7 +339,9 @@
+     }
+ }
+ 
+-fn set_nonblocking<T: AsRawFd>(fd: &mut T, nonblocking: bool) -> io::Result<()> {
++// Modified by codex-netbsd. Return the original flags so stdio can
++// register read-only child pipes without adding a write filter.
++fn set_nonblocking<T: AsRawFd>(fd: &mut T, nonblocking: bool) -> io::Result<libc::c_int> {
+     unsafe {
+         let fd = fd.as_raw_fd();
+         let previous = libc::fcntl(fd, libc::F_GETFL);
+@@ -357,9 +359,9 @@
+         if r == -1 {
+             return Err(io::Error::last_os_error());
+         }
+-    }
+-
+-    Ok(())
++
++        Ok(previous)
++    }
+ }
+ 
+ pub(super) fn stdio<T>(io: T) -> io::Result<ChildStdio>
+@@ -368,7 +370,16 @@
+ {
+     // Set the fd to nonblocking before we pass it to the event loop
+     let mut pipe = Pipe::from(io);
+-    set_nonblocking(&mut pipe, true)?;
++    let _flags = set_nonblocking(&mut pipe, true)?;
++
++    // On NetBSD, EVFILT_WRITE fails with EBADF when the peer has closed.
++    // A short-lived child can exit before we register stdout or stderr.
++    // The read filter still delivers buffered data and EOF in this case.
++    #[cfg(target_os = "netbsd")]
++    if _flags & libc::O_ACCMODE == libc::O_RDONLY {
++        let readable = crate::io::interest::Interest::READABLE;
++        return PollEvented::new_with_interest(pipe, readable).map(|inner| ChildStdio { inner });
++    }
+ 
+     PollEvented::new(pipe).map(|inner| ChildStdio { inner })
+ }

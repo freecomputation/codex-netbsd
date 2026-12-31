@@ -11,6 +11,7 @@ sh tools/check-host.sh
 work=$root/work
 cmp upstream.toml "$work/upstream.toml"
 cmp patches/netbsd.patch "$work/netbsd.patch"
+cmp patches/tokio-netbsd.patch "$work/tokio-netbsd.patch"
 case ${JOBS:-2} in
     ''|0*|*[!0-9]*) echo 'JOBS must be a positive integer.' >&2; exit 2 ;;
 esac
