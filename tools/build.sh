@@ -32,6 +32,7 @@ ulimit -a
 df -h "$work"
 
 cd "$work/upstream/codex-rs"
-cargo build --frozen --release -p codex-cli --bin codex -j "${JOBS:-2}"
+cargo build --frozen --release -p codex-cli --bin codex -j "${JOBS:-2}" \
+    --message-format=json-render-diagnostics > "$work/artifacts.jsonl"
 test -x "$CARGO_TARGET_DIR/release/codex"
 "$CARGO_TARGET_DIR/release/codex" --version

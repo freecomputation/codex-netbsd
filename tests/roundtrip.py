@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Exercise codex exec and a real shell against a loopback Responses fixture."""
+
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import tempfile
+import threading
+
+
+EXE = Path(__file__).resolve().parents[1] / "work/target/release/codex"
+CALL = "call_netbsd"
+COMMAND = "uname -srm && cat challenge.txt"
+ANSWER = "Native command verified."
+
+
+def stream(number, item):
+    response = {"id": f"resp_{number}"}
+    events = [
+        {"type": "response.created", "response": response},
+        {"type": "response.output_item.done", "item": item},
+        {"type": "response.completed", "response": dict(response, usage={
+            "input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
+        })},
+    ]
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+class Exchange:
+    """The fixture supplies a fixed command and checks its result on the next turn."""
+
+    def __init__(self, challenge):
+        self.challenge = challenge
+        self.calls = 0
+        self.error = None
+
+    def respond(self, request):
+        if not self.calls:
+            names = {tool.get("name") for tool in request.get("tools", [])}
+            if "exec_command" in names:
+                tool, args = "exec_command", {"cmd": COMMAND, "login": False}
+            elif "shell_command" in names:
+                tool, args = "shell_command", {"command": COMMAND, "login": False}
+            else:
+                raise ValueError("the CLI did not advertise a supported command tool")
+            self.calls = 1
+            return stream(1, {"type": "function_call", "call_id": CALL,
+                              "name": tool, "arguments": json.dumps(args)})
+        if self.calls != 1:
+            raise ValueError("unexpected extra response request")
+        results = [item["output"] for item in request["input"]
+                   if item.get("type") == "function_call_output" and item.get("call_id") == CALL]
+        if len(results) != 1:
+            raise ValueError("no unique result for the native command")
+        output = json.dumps(results[0])
+        if "NetBSD 11.1 amd64" not in output or self.challenge not in output:
+            raise ValueError(f"unexpected native command result: {output[:600]}")
+        self.calls = 2
+        return stream(2, {"type": "message", "id": "msg_test", "role": "assistant",
+                          "content": [{"type": "output_text", "text": ANSWER}]})
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        fixture = self.server.fixture
+        try:
+            self.connection.settimeout(10)
+            if self.path != "/v1/responses" or self.headers.get("Authorization"):
+                raise ValueError("unexpected request path or credentials")
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size < 8 * 1024 * 1024:
+                raise ValueError("invalid request size")
+            body = fixture.respond(json.loads(self.rfile.read(size)))
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            fixture.error = exc
+            self.send_error(400)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def exercise(base):
+    home, project = base / "home", base / "project"
+    config = home / ".codex"
+    config.mkdir(parents=True, mode=0o700)
+    project.mkdir()
+    nonce = secrets.token_hex(16)
+    (project / "challenge.txt").write_text(nonce + "\n")
+    fixture = Exchange(nonce)
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.fixture = fixture
+        port = server.server_port
+        (config / "config.toml").write_text(f'''
+model_provider = "loopback"
+model = "gpt-5.5"
+check_for_update_on_startup = false
+web_search = "disabled"
+
+[analytics]
+enabled = false
+
+[model_providers.loopback]
+name = "Loopback test"
+base_url = "http://127.0.0.1:{port}/v1"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+request_max_retries = 0
+stream_max_retries = 0
+''')
+        env = {"HOME": str(home), "CODEX_HOME": str(config), "TERM": "dumb",
+               "PATH": "/usr/pkg/bin:/usr/bin:/bin", "SHELL": "/usr/pkg/bin/bash",
+               "CODEX_NETBSD_ACK_NO_SANDBOX": "1", "LANG": "C",
+               "NO_PROXY": "127.0.0.1,localhost"}
+        last = project / "answer.txt"
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result = subprocess.run(
+                [EXE, "exec", "--ephemeral", "--skip-git-repo-check", "--json",
+                 "--output-last-message", last, "Check the operating system and challenge file."],
+                cwd=project, env=env, timeout=100, capture_output=True, text=True,
+                stdin=subprocess.DEVNULL,
+            )
+        finally:
+            server.shutdown()
+            thread.join()
+    if fixture.error:
+        raise RuntimeError("invalid Responses exchange") from fixture.error
+    if result.returncode or fixture.calls != 2:
+        raise RuntimeError(f"exec returned {result.returncode} after {fixture.calls} requests\n"
+                           f"{result.stderr[-1800:]}\n{result.stdout[-1800:]}")
+    events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+    if not any(e["type"] == "turn.completed" for e in events) or last.read_text().strip() != ANSWER:
+        raise RuntimeError("missing final message or turn completion")
+    if (config / "auth.json").exists():
+        raise RuntimeError("unexpected credentials in the test home")
+    print("PASS  loopback Responses exchange, native command, workspace read and final message")
+
+
+if __name__ == "__main__":
+    if os.uname().sysname != "NetBSD" or os.geteuid() == 0:
+        raise SystemExit("Use a disposable NetBSD guest as a regular user.")
+    with tempfile.TemporaryDirectory() as directory:
+        exercise(Path(directory))

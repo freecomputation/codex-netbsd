@@ -30,6 +30,7 @@ jobs:
           persist-credentials: false
       - name: Test dependency and patch checks
         run: |
+          python3 -m compileall -q tools tests
           python3 -m unittest discover -s tests -v
           for file in tools/*.sh ci/*.sh; do sh -n "$file"; done
       - name: Verify the pinned release and prepare offline sources
@@ -49,7 +50,7 @@ jobs:
           arch: x86_64
           cpu: '3'
           mem: '10240'
-          sync: rsync
+          sync: tar
           copyback: false
           run: |
             set -eu
@@ -59,3 +60,20 @@ jobs:
         run: ssh netbsd "su - builder -c 'cd port && JOBS=3 sh tools/build.sh'"
       - name: Check startup and unsupported sandbox behavior
         run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tests/smoke.py'"
+      - name: Verify a native command through a local Responses endpoint
+        run: ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tests/roundtrip.py'"
+      - name: Collect the tested binary and verify the transfer
+        run: |
+          ssh netbsd "su - builder -c 'cd port && /usr/pkg/bin/python3.13 tools/package.py $GITHUB_SHA'"
+          scp -r netbsd:/home/builder/port/out .
+          cd out
+          sha256sum -c SHA256
+          tar -tzf ./*.tar.gz > "$RUNNER_TEMP/contents.txt"
+          grep -E '/(codex|build.json|LICENSE|NOTICE|USAGE.md)$' "$RUNNER_TEMP/contents.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: codex-netbsd-11.1-amd64
+          path: out/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
