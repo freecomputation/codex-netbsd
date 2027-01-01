@@ -11,6 +11,7 @@ export SOURCE_DATE_EPOCH=1796083200 TZ=UTC LC_ALL=C
 export RUSTFLAGS="--remap-path-prefix=$root=/usr/src/codex-netbsd"
 export CFLAGS="-ffile-prefix-map=$root=/usr/src/codex-netbsd"
 export CXXFLAGS="$CFLAGS"
-unset CARGO_ENCODED_RUSTFLAGS
+unset CARGO_ENCODED_RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
+python3.13 -IBS tools/stage_deps.py
 sh tools/build.sh
 exec python3.13 tools/media.py
